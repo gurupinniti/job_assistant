@@ -222,11 +222,11 @@ class ApplyEngine:
         from playwright.sync_api import sync_playwright
         if not self._playwright:
             self._playwright = sync_playwright().start()
-        options = {"headless": os.environ.get("HIRELARK_HEADLESS") == "1", "no_viewport": True,
-                   "args": shlex.split(os.environ.get("HIRELARK_BROWSER_ARGS", "")),
-                   "chromium_sandbox": os.environ.get("HIRELARK_NO_SANDBOX") != "1"}
-        if os.environ.get("HIRELARK_BROWSER"):
-            options["executable_path"] = os.environ["HIRELARK_BROWSER"]
+        options = {"headless": os.environ.get("JOBLARK_HEADLESS") == "1", "no_viewport": True,
+                   "args": shlex.split(os.environ.get("JOBLARK_BROWSER_ARGS", "")),
+                   "chromium_sandbox": os.environ.get("JOBLARK_NO_SANDBOX") != "1"}
+        if os.environ.get("JOBLARK_BROWSER"):
+            options["executable_path"] = os.environ["JOBLARK_BROWSER"]
         elif sys.platform == "darwin" and Path("/Applications/Google Chrome.app").exists():
             options["channel"] = "chrome"
         try:
@@ -407,7 +407,7 @@ class ApplyEngine:
                     continue
             return False
         if state["form_seen"]:
-            self._set(app_id, "ready", "Carry on in the browser. Hirelark fills any new fields it recognises.")
+            self._set(app_id, "ready", "Carry on in the browser. JobLark fills any new fields it recognises.")
         else:
             self._set(app_id, "needs_you", "No form found yet. Open the application form on the page and it will be filled in.")
         return False

@@ -45,3 +45,11 @@ export const openDocuments     = () => api.post('/open-documents').then(data);
 export const resumePdfUrl      = sid => `/resume-pdf/${sid}`;
 export const documentPdfUrl    = (sid, jobId, doc, v) => `/document-pdf/${sid}/${jobId}?doc=${doc}&v=${v}`;
 export const applicationPdfUrl = (id, doc) => `/applications/${id}/pdf?doc=${doc}`;
+
+export const getAgent      = () => api.get('/agent').then(data);
+export const startAgent    = body => api.post('/agent/start', body).then(data);
+export const stopAgent     = () => api.post('/agent/stop').then(data);
+export const getCompanies  = () => api.get('/companies').then(data);
+export const addCompany    = link => api.post('/companies', { link }).then(data);
+export const removeCompany = id => api.delete(`/companies/${encodeURIComponent(id)}`).then(data);
+export const hideCompany   = (company, hidden = true) => api.post('/companies/hide', { company, hidden }).then(data);

@@ -1,18 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { AlertCircle, Briefcase, ChevronRight, Eye, ListChecks, Search, Settings } from 'lucide-react';
+import { AlertCircle, Bird, ChevronRight, Eye, ListChecks, Settings } from 'lucide-react';
 
 import { useJobApply }       from './hooks/useJobApply';
 import StepIndicator         from './components/StepIndicator';
 import ResumeDropzone        from './components/ResumeDropzone';
 import JobTitleSelector      from './components/JobTitleSelector';
 import CountrySearch         from './components/CountrySearch';
-import { PortalConfirmCard } from './components/PortalCard';
-import PortalMultiSelect     from './components/PortalMultiSelect';
 import JobListings           from './components/JobListings';
 import PdfViewer             from './components/PdfViewer';
 import ApplyStep             from './components/ApplyStep';
 import SettingsPanel         from './components/SettingsPanel';
+import AgentStep             from './components/AgentStep';
 import TrackerPanel          from './components/TrackerPanel';
 import './App.css';
 
@@ -29,6 +28,7 @@ export default function App() {
     portals, togglePortal, titleInfo, titlesLoading, session, searching, jobs, notes,
     selectedJobs, toggleJob, setSelectedJobs, preview, openPreview, closePreview, approveDocuments,
     apply, duplicates, startApplying, act, saved, resume, dismissSaved,
+    agentRun, agentBusy, brief, setBrief, runAgent, haltAgent, hide,
     loading, error, analyse, startSearch, reset,
   } = useJobApply();
 
@@ -45,7 +45,7 @@ export default function App() {
       <div className="layout">
         <header className="header">
           <div className="header-row">
-            <div className="logo"><Briefcase size={22} strokeWidth={2.5}/><span>Hire<span className="logo-dot">lark</span></span></div>
+            <div className="logo"><Bird size={24} strokeWidth={2.5}/><span>Job<span className="logo-dot">Lark</span></span></div>
             <div className="field-row">
               <button className="header-action-btn" onClick={() => setPanel('tracker')}><ListChecks size={16}/> My applications</button>
               <button className="header-action-btn" disabled={!settings} onClick={() => setPanel('settings')}><Settings size={16}/> Settings</button>
@@ -58,6 +58,10 @@ export default function App() {
             <span>Add an AI key or choose Ollama to read your resume properly and tailor it.</span>
             <button className="btn-small solid" onClick={() => setPanel('settings')}>Open settings</button>
           </div>
+        )}
+        {agentBusy && step !== 2 && (
+          <div className="banner"><span><span className="spinner-sm"/> The agent is working: {agentRun.log.at(-1)?.text}</span>
+            <button className="btn-small" onClick={haltAgent}>Stop</button></div>
         )}
         {step === 1 && saved && (
           <div className="banner">
@@ -116,17 +120,9 @@ export default function App() {
                 <CountrySearch countries={countries} selected={selectedCountry} onSelect={setSelectedCountry}/>
               </section>
 
-              <section className="card">
-                <h2 className="card-title">
-                  <span className="card-num">04</span> Select Portals
-                  <span className="card-count">{portals.length} selected</span>
-                </h2>
-                <PortalMultiSelect selected={portals} onToggle={togglePortal}/>
-              </section>
-
               <button
                 className={`btn-primary ${loading ? 'loading' : ''}`}
-                disabled={!canAnalyse || loading || portals.length === 0}
+                disabled={!canAnalyse || loading}
                 onClick={analyse}
               >
                 {loading
@@ -138,68 +134,11 @@ export default function App() {
           )}
 
           {/* ── STEP 2 ── */}
-          {step === 2 && session && (
+          {step === 2 && session && brief && (
             <motion.div key="step2" {...slide} className="step-content">
-
-              <section className="card candidate-card">
-                <h2 className="card-title"><span className="card-num">👤</span> {session.candidate}</h2>
-                <div className="stat-row">
-                  <div className="stat"><div className="stat-val">{session.experience ?? '—'}</div><div className="stat-lbl">Years Exp</div></div>
-                  <div className="stat"><div className="stat-val">{session.skills_found?.length ?? 0}</div><div className="stat-lbl">Skills</div></div>
-                  <div className="stat"><div className="stat-val">{session.portals?.length ?? 0}</div><div className="stat-lbl">Portals</div></div>
-                  <div className="stat"><div className="stat-val">{portals.length}</div><div className="stat-lbl">Selected</div></div>
-                </div>
-                {session.parse_warning && <p className="note-warn">The AI could not read your resume, so only basic details were found. {session.parse_warning}</p>}
-                <div className="skill-tags">
-                  {(session.skills_found || []).map(s => <span key={s} className="skill-tag">{s}</span>)}
-                </div>
-              </section>
-
-              <section className="card">
-                <h2 className="card-title">
-                  <span className="card-num">🌐</span> Confirm Portals
-                  <span className="card-count">{portals.length} selected</span>
-                </h2>
-                <p className="card-sub">Portals are ordered by ease of apply — Tier 1 requires no login.</p>
-                <div className="portal-tier-legend">
-                  <span className="tier-badge t1">Tier 1 — No login</span>
-                  <span className="tier-badge t2">Tier 2 — Optional login</span>
-                  <span className="tier-badge t3">Tier 3 — Login required</span>
-                </div>
-                <div className="portal-list">
-                  {(session.portals || [])
-                    .map(p => (
-                      <PortalConfirmCard
-                        key={p.name}
-                        portal={p}
-                        checked={portals.includes(p.name)}
-                        onToggle={togglePortal}
-                      />
-                    ))
-                  }
-                  <p className="portal-step2-hint">
-                    These are the portals you selected in Step 1.
-                    Uncheck any you want to skip for this search.
-                  </p>
-                </div>
-              </section>
-
-              <button
-                className={`btn-primary ${loading || searching ? 'loading' : ''}`}
-                disabled={!portals.length || loading || searching}
-                onClick={startSearch}
-              >
-                {searching
-                  ? <><span className="spinner"/> Searching Jobs...</>
-                  : <><Search size={18}/> Search Jobs on {portals.length} Portal{portals.length !== 1 ? 's' : ''}</>
-                }
-              </button>
-              {searching && (
-                <div className="search-progress">
-                  <div className="spinner-sm"/>
-                  <span>This can take up to a minute.</span>
-                </div>
-              )}
+              <AgentStep session={session} portals={portals} onTogglePortal={togglePortal} brief={brief} onBrief={setBrief}
+                run={agentRun} busy={agentBusy} searching={searching} aiReady={settings?.ai_ready}
+                onRun={runAgent} onStop={haltAgent} onQuickSearch={startSearch}/>
             </motion.div>
           )}
 
@@ -208,13 +147,13 @@ export default function App() {
               <section className="card">
                 <h2 className="card-title"><span className="card-num">03</span> Choose jobs
                   <span className="card-count">{jobs.length} found</span></h2>
-                <p className="card-sub">Select the jobs you like. You can tailor your resume for each one, or use your original.</p>
+                <p className="card-sub">Select the jobs you like. Review the drafts the agent made, tailor your resume yourself, or use your original.</p>
                 {notes.length > 0 && <div className="note-warn"><ul>{notes.map(n => <li key={n}>{n}</li>)}</ul></div>}
                 {jobs.length === 0
-                  ? <div className="empty-state">No jobs found. Try other titles or portals.</div>
+                  ? <div className="empty-state">No jobs found. Try other titles, add companies in Settings, or relax your instructions.</div>
                   : <JobListings jobs={jobs} selectedJobs={selectedJobs} documents={session.documents}
                       sessionId={session.session_id} onToggle={toggleJob} onSelect={setSelectedJobs}
-                      preview={preview} onPreview={openPreview} onClosePreview={closePreview} onApprove={approveDocuments}/>}
+                      preview={preview} onPreview={openPreview} onClosePreview={closePreview} onApprove={approveDocuments} onHide={hide}/>}
               </section>
               <button className="btn-primary sticky" disabled={!selectedJobs.size} onClick={() => setStep(4)}>
                 Continue with {selectedJobs.size} job{selectedJobs.size !== 1 ? 's' : ''} <ChevronRight size={18}/>

@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 
 const API = ['health', 'job-titles', 'countries', 'settings', 'resume-job-titles', 'upload-resume', 'sessions',
   'resume-pdf', 'search-jobs', 'search-status', 'preview-resume', 'documents', 'document-pdf', 'study-plan',
-  'apply', 'applications', 'open-documents'];
+  'apply', 'applications', 'open-documents', 'agent', 'companies'];
 
 export default defineConfig({
   plugins: [react()],

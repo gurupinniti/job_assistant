@@ -10,6 +10,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from paths import DATA_DIR, DB_PATH
 
 _lock = threading.RLock()
+session_lock = threading.RLock()     # hold while loading, changing and saving a session
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated REAL NOT NULL);
@@ -34,7 +35,7 @@ def _conn():
             c.close()
 
 
-def update_moved_paths(old=DATA_DIR.parent / "QuickJob", new=DATA_DIR):
+def update_moved_paths(old, new=DATA_DIR):
     """Point saved file paths at the new data folder after the app was renamed."""
     old, new = f"{old}/", f"{new}/"
     with _conn() as c:
@@ -44,7 +45,8 @@ def update_moved_paths(old=DATA_DIR.parent / "QuickJob", new=DATA_DIR):
 
 with _conn() as _c:
     _c.executescript(_SCHEMA)
-update_moved_paths()
+for _name in ("QuickJob", "Hirelark"):
+    update_moved_paths(DATA_DIR.parent / _name)
 try:
     DB_PATH.chmod(0o600)
 except OSError:
@@ -181,4 +183,4 @@ def recover_interrupted():
     with _conn() as c:
         c.execute("UPDATE applications SET status='not_confirmed', message=? WHERE status IN "
                   "('queued','opening','needs_login','needs_you','ready')",
-                  ("Hirelark closed before this was confirmed. Did you submit it?",))
+                  ("JobLark closed before this was confirmed. Did you submit it?",))

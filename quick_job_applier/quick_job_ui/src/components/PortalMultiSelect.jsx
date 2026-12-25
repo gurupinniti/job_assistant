@@ -8,6 +8,7 @@ const TIER_CONFIG = {
 
 // All portals grouped by tier for quick selection before country analysis
 const DEFAULT_PORTALS = [
+  { name: 'Company sites',   tier: 1, description: "Companies' own careers boards" },
   { name: 'Adzuna',          tier: 1, description: 'Global · no login · salary data' },
   { name: 'RemoteOK',        tier: 1, description: 'Remote roles · no login' },
   { name: 'Arbeitnow',       tier: 1, description: 'Global · no login' },
@@ -39,7 +40,7 @@ export default function PortalMultiSelect({ selected, onToggle }) {
   return (
     <div className="portal-multiselect">
       <p className="portal-ms-hint">
-        Select portals to search. Tier 1 (no login) are fastest to apply to.
+        Company sites are the best source: real openings at named employers. The other sites add volume.
       </p>
       {tiers.map(tier => {
         const tc      = TIER_CONFIG[tier];

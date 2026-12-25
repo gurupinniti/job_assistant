@@ -1,7 +1,7 @@
-"""Hirelark API. Listens on this Mac only.
+"""JobLark API. Listens on this Mac only.
 
 Every request needs the token created at launch, so other websites open in your
-browser can't reach it. For development without a token, set HIRELARK_DEV=1.
+browser can't reach it. For development without a token, set JOBLARK_DEV=1.
 """
 import hmac
 import os
@@ -23,18 +23,21 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import app_settings
+import boards
 import db
 import llm
+import prep
 import tailor
 import titles as title_suggester
+from agent import agent, daily_loop
 from apply_engine import engine
 from paths import DOCUMENTS_DIR, UPLOADS_DIR
 from tools import job_searcher
 from tools.job_searcher import COUNTRY_PORTALS, PORTAL_CATALOGUE
 from tools.resume_parser import ResumeParser
 
-TOKEN = os.environ.get("HIRELARK_TOKEN") or secrets.token_urlsafe(32)
-DEV = os.environ.get("HIRELARK_DEV") == "1"
+TOKEN = os.environ.get("JOBLARK_TOKEN") or secrets.token_urlsafe(32)
+DEV = os.environ.get("JOBLARK_DEV") == "1"
 WEB_DIR = Path(__file__).resolve().parent / "webui"
 MAX_UPLOAD = 15 * 1024 * 1024
 TRACKER_STATUSES = {"submitted", "not_confirmed", "skipped", "interview", "offer", "rejected"}
@@ -52,11 +55,15 @@ DEFAULT_TITLES = sorted([
 @asynccontextmanager
 async def lifespan(_app):
     db.recover_interrupted()
+    stop = threading.Event()
+    threading.Thread(target=daily_loop, args=(stop,), daemon=True).start()
     yield
+    stop.set()
+    agent.stop()
     engine.stop()
 
 
-app = FastAPI(title="Hirelark", version="3.0.0", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="JobLark", version="4.0.0", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
 @app.middleware("http")
@@ -66,12 +73,12 @@ async def guard(request: Request, call_next):
         return JSONResponse({"detail": "Local use only."}, 403)
     if request.url.path == "/launch":
         if not hmac.compare_digest(request.query_params.get("token", ""), TOKEN):
-            return JSONResponse({"detail": "Open Hirelark from the app."}, 403)
+            return JSONResponse({"detail": "Open JobLark from the app."}, 403)
         response = RedirectResponse("/", 303)
-        response.set_cookie("hirelark", TOKEN, httponly=True, samesite="strict")
+        response.set_cookie("joblark", TOKEN, httponly=True, samesite="strict")
         return response
-    if not DEV and not hmac.compare_digest(request.cookies.get("hirelark", ""), TOKEN):
-        return JSONResponse({"detail": "Open Hirelark from the app."}, 403)
+    if not DEV and not hmac.compare_digest(request.cookies.get("joblark", ""), TOKEN):
+        return JSONResponse({"detail": "Open JobLark from the app."}, 403)
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -79,7 +86,7 @@ async def guard(request: Request, call_next):
 
 
 # ── Helpers ─────────────────────────────────────────────────
-_session_lock = threading.RLock()
+_session_lock = db.session_lock
 
 
 def get_session(session_id):
@@ -145,11 +152,15 @@ def pdf(path):
     return FileResponse(path, media_type="application/pdf", content_disposition_type="inline", filename=path.name)
 
 
-def with_history(jobs):
+def with_history(jobs, previews=()):
     out = []
+    hidden = {job_searcher.company_key(c) for c in app_settings.get()["hidden_companies"]}
     for job in jobs:
+        if job_searcher.company_key(job.get("company")) in hidden:
+            continue
         earlier = db.find_submitted(job)
-        out.append({**job, "applied_on": earlier["submitted"] if earlier else None})
+        out.append({**job, "applied_on": earlier["submitted"] if earlier else None,
+                    "drafted": job["id"] in previews})
     return out
 
 
@@ -261,7 +272,7 @@ def latest_session():
     s = db.latest_session()
     if not s or not Path(s["resume_path"]).exists():
         return {"session": None}
-    return {"session": session_view(s), "jobs": with_history(s["jobs"]), "notes": s["notes"]}
+    return {"session": session_view(s), "jobs": with_history(s["jobs"], s["previews"]), "notes": s["notes"]}
 
 
 @app.get("/resume-pdf/{session_id}")
@@ -279,7 +290,8 @@ class SearchIn(BaseModel):
 def _search(session_id):
     s = get_session(session_id)
     try:
-        key = db.cache_key("jobs-v3", sorted(s["titles"]), s["country"].lower(), sorted(s["portals"]),
+        prefs = {k: app_settings.get()[k] for k in ("hide_recruiters", "hidden_companies", "max_age_days")}
+        key = db.cache_key("jobs-v4", prefs, sorted(s["titles"]), s["country"].lower(), sorted(s["portals"]),
                            sorted(s["resume"].get("skills") or []))
         result = db.cache_get(key, max_age=6 * 3600)
         if not result:
@@ -293,6 +305,8 @@ def _search(session_id):
 
 @app.post("/search-jobs")
 def search_jobs(body: SearchIn):
+    if agent.running():
+        raise HTTPException(409, "The agent is working. Stop it first.")
     portals = [p for p in body.confirmed_portals if p in PORTAL_CATALOGUE]
     if not portals:
         raise HTTPException(400, "Select at least one portal.")
@@ -308,10 +322,88 @@ def search_status(session_id: str):
     s = get_session(session_id)
     out = {"status": s["status"]}
     if s["status"] == "done":
-        out.update(jobs=with_history(s["jobs"]), notes=s["notes"])
+        out.update(jobs=with_history(s["jobs"], s["previews"]), notes=s["notes"])
     if s["status"] == "error":
         out["error"] = s.get("error")
     return out
+
+
+# ── The agent ───────────────────────────────────────────────
+class AgentIn(BaseModel):
+    session_id: str
+    portals: List[str]
+    brief: dict = {}
+
+
+@app.get("/agent")
+def agent_status():
+    return {"run": agent.snapshot(), "brief": app_settings.get_brief()}
+
+
+@app.post("/agent/start")
+def agent_start(body: AgentIn):
+    s = get_session(body.session_id)
+    portals = [p for p in body.portals if p in PORTAL_CATALOGUE]
+    if not portals:
+        raise HTTPException(400, "Select at least one place to search.")
+    if not llm.active_providers():
+        raise HTTPException(400, "The agent needs an AI service. Add a key or choose Ollama in Settings.")
+    if agent.running() or s["status"] == "searching":
+        raise HTTPException(409, "A search is already running.")
+    try:
+        app_settings.set_brief(body.brief)
+    except (TypeError, ValueError) as e:
+        raise HTTPException(400, "Check the numbers in your instructions.") from e
+    edit_session(body.session_id, portals=portals, jobs=[], notes=[])
+    agent.start(body.session_id)
+    return agent_status()
+
+
+@app.post("/agent/stop")
+def agent_stop():
+    agent.stop()
+    return {"ok": True}
+
+
+# ── Companies ───────────────────────────────────────────────
+class CompanyIn(BaseModel):
+    link: str
+    name: str = ""
+
+
+class HideIn(BaseModel):
+    company: str
+    hidden: bool = True
+
+
+@app.get("/companies")
+def list_companies():
+    status = db.get_kv("board_status") or {"ok": {}, "problems": {}}
+    return {"companies": [{**c, "jobs": status["ok"].get(c["name"]), "problem": status["problems"].get(c["name"])}
+                          for c in boards.companies()], "hidden": app_settings.get()["hidden_companies"]}
+
+
+@app.post("/companies")
+def add_company(body: CompanyIn):
+    try:
+        return boards.add(body.link, body.name)
+    except boards.BoardError as e:
+        text = str(e)
+        raise HTTPException(400, text if text[0].isupper() else f"That board {text}.") from e
+
+
+@app.delete("/companies/{company_id}")
+def remove_company(company_id: str):
+    boards.remove(company_id)
+    return {"ok": True}
+
+
+@app.post("/companies/hide")
+def hide_company(body: HideIn):
+    key = job_searcher.company_key(body.company)
+    names = [c for c in app_settings.get()["hidden_companies"] if job_searcher.company_key(c) != key]
+    app_settings.update({"hidden_companies": names + [body.company] if body.hidden and key else names})
+    return {"hidden": app_settings.get()["hidden_companies"]}
 
 
 # ── Step 3: tailoring ───────────────────────────────────────
@@ -334,17 +426,12 @@ def preview(body: JobRef):
     job = find_job(s, body.job_id)
     if not body.refresh and body.job_id in s["previews"]:
         return {**s["previews"][body.job_id]["view"], "saved": s["documents"].get(body.job_id, {}).get("view")}
-    bullets = tailor.extract_bullets(s["resume_path"])
-    match = ai(tailor.match_job, s["resume"], job)
-    changes = ai(tailor.suggest_changes, bullets, s["resume_text"], job, match)
-    cover, warnings = ai(tailor.cover_letter, s["resume"], s["resume_text"], job, match)
-    view = {**{k: match.get(k) for k in ("match_score", "verdict", "matched_skills", "missing_skills")},
-            **changes, "bullets_found": len(bullets), "cover_text": cover, "cover_warnings": warnings}
+    package = ai(prep.build, s, job)
     with _session_lock:
         s = get_session(body.session_id)
-        s["previews"][body.job_id] = {"view": view, "bullets": bullets}
+        s["previews"][body.job_id] = package
         db.save_session(s)
-    return {**view, "saved": None}
+    return {**package["view"], "saved": None}
 
 
 @app.post("/documents")

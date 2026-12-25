@@ -5,7 +5,7 @@ import { documentPdfUrl, errorText, getStudyPlan, resumePdfUrl } from '../api/cl
 const PORTAL_COLORS = {
   LinkedIn: '#0077B5', Indeed: '#003A9B', JobStreet: '#E4002B',
   MyCareersFuture: '#0066CC', Naukri: '#FF7555', Seek: '#00ACC1',
-  Glassdoor: '#0CAA41', Adzuna: '#E85B3A', RemoteOK: '#4ADE80',
+  Glassdoor: '#0CAA41', Adzuna: '#E85B3A', 'Company sites': '#00B8A9', RemoteOK: '#4ADE80',
   Arbeitnow: '#6366F1', TheMuse: '#FF6B9D', default: '#5B4FE9',
 };
 
@@ -191,7 +191,7 @@ function ReviewModal({ preview, sessionId, onApprove, onRetry, onClose }) {
               {data.blocked > 0 && <p className="note-warn">{data.blocked} other suggestion{data.blocked > 1 ? 's were' : ' was'} removed for adding claims your resume doesn't make.</p>}
               {data.changes.length === 0 && <div className="study-empty">{data.bullets_found
                 ? 'No wording changes suggested for this job.'
-                : "Hirelark couldn't find bullet points it can safely edit in this PDF, so your original will be used."}</div>}
+                : "JobLark couldn't find bullet points it can safely edit in this PDF, so your original will be used."}</div>}
               {data.changes.map(c => (
                 <label key={c.id} className={`change ${accepted.has(c.id) ? 'on' : ''}`}>
                   <input type="checkbox" checked={accepted.has(c.id)} onChange={() => toggle(c.id)}/>
@@ -231,7 +231,7 @@ function ReviewModal({ preview, sessionId, onApprove, onRetry, onClose }) {
 }
 
 // ── Single Job Card ───────────────────────────────────────────
-function JobCard({ job, checked, documents, onToggle, onPreview }) {
+function JobCard({ job, checked, documents, onToggle, onPreview, onHide }) {
   const [expanded, setExpanded] = useState(false);
   const portalColor = PORTAL_COLORS[job.portal] || PORTAL_COLORS.default;
   const company     = job.company && job.company !== 'Company not listed' ? job.company : null;
@@ -257,7 +257,8 @@ function JobCard({ job, checked, documents, onToggle, onPreview }) {
             {job.salary   && <span className="jc-meta-chip salary">💰 {job.salary}</span>}
             {job.posted   && <span className="jc-meta-chip">🕐 {job.posted}</span>}
             {job.applied_on && <span className="jc-meta-chip applied">Applied {new Date(job.applied_on * 1000).toLocaleDateString()}</span>}
-            {documents && <span className="jc-meta-chip applied">Documents ready</span>}
+            {documents ? <span className="jc-meta-chip applied">Documents ready</span>
+              : job.drafted && <span className="jc-meta-chip drafted">Draft to review</span>}
             <span className="jc-match-label" style={{
               color: (job.match_score||0) >= 70 ? '#00D68F'
                    : (job.match_score||0) >= 45 ? '#F7C948' : '#F0364C'
@@ -271,6 +272,13 @@ function JobCard({ job, checked, documents, onToggle, onPreview }) {
           <ExternalLink size={14}/>
         </a>
       </div>
+
+      {job.agent && (job.agent.why.length > 0 || job.agent.concerns.length > 0) && (
+        <div className="jc-agent">
+          {job.agent.why.map(w => <div key={w} className="jc-why">✓ {w}</div>)}
+          {job.agent.concerns.map(c => <div key={c} className="jc-concern">• {c}</div>)}
+        </div>
+      )}
 
       {snippet && (
         <div className="jc-snippet-wrap" onClick={() => onToggle(job.id)}>
@@ -287,8 +295,9 @@ function JobCard({ job, checked, documents, onToggle, onPreview }) {
       <div className="jc-actions">
         <button className="jc-preview-btn"
           onClick={e => { e.stopPropagation(); onPreview(job); }}>
-          <Eye size={14}/> Tailor resume
+          <Eye size={14}/> {job.drafted ? 'Review draft' : 'Tailor resume'}
         </button>
+        {company && <button className="jc-hide" onClick={() => onHide(job.company)}>Hide {company}</button>}
         <button className={`jc-select-btn ${checked ? 'selected' : ''}`}
           onClick={e => { e.stopPropagation(); onToggle(job.id); }}>
           {checked ? <><CheckSquare size={14}/> Selected</> : <><Square size={14}/> Select to Apply</>}
@@ -300,7 +309,7 @@ function JobCard({ job, checked, documents, onToggle, onPreview }) {
 
 // ── Main export ───────────────────────────────────────────────
 export default function JobListings({
-  jobs, selectedJobs, documents, sessionId, onToggle, onSelect, onPreview, preview, onClosePreview, onApprove,
+  jobs, selectedJobs, documents, sessionId, onToggle, onSelect, onPreview, preview, onClosePreview, onApprove, onHide,
 }) {
   const [filter, setFilter] = useState('all');
   const [sortBy, setSortBy] = useState('match');
@@ -372,6 +381,7 @@ export default function JobListings({
               checked={selectedJobs.has(job.id)}
               onToggle={onToggle}
               onPreview={onPreview}
+              onHide={onHide}
               documents={documents[job.id]}
             />
           ))}

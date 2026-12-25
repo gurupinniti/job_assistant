@@ -1,10 +1,11 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import {
+  getAgent, hideCompany, startAgent, stopAgent,
   applyAction, applyJobs, errorText, getApplyStatus, getCountries, getJobTitles, getLatest,
   getResumeTitles, getSearchStatus, getSettings, previewResume, saveDocuments, searchJobs, uploadResume,
 } from '../api/client';
 
-const DEFAULT_PORTALS = ['Adzuna', 'Arbeitnow', 'RemoteOK', 'TheMuse'];
+const DEFAULT_PORTALS = ['Company sites', 'Adzuna', 'TheMuse'];
 
 export function useJobApply() {
   const [step, setStep]                       = useState(1);
@@ -28,6 +29,8 @@ export function useJobApply() {
   const [saved, setSaved]                     = useState(null);   // last session, offered on launch
   const [loading, setLoading]                 = useState(false);
   const [error, setError]                     = useState(null);
+  const [agentRun, setAgentRun]               = useState({ status: 'idle', log: [] });
+  const [brief, setBrief]                     = useState(null);
   const searchTimer = useRef(null);
   const lastFile    = useRef(null);
 
@@ -37,6 +40,7 @@ export function useJobApply() {
     getJobTitles().then(setJobTitles).catch(e => setError(errorText(e)));
     getCountries().then(setCountries).catch(() => {});
     getLatest().then(d => { if (d.session && d.jobs.length) setSaved(d); }).catch(() => {});
+    getAgent().then(d => { setAgentRun(d.run); setBrief(d.brief); }).catch(() => {});
     refreshSettings();
     return () => clearInterval(searchTimer.current);
   }, [refreshSettings]);
@@ -63,6 +67,39 @@ export function useJobApply() {
     const t = setInterval(poll, 1500);
     return () => clearInterval(t);
   }, [step]);
+
+  // Follow the agent while it works, then load what it found
+  const agentBusy = agentRun.status === 'running';
+  const runSession = agentRun.session_id;
+  useEffect(() => {
+    if (!agentBusy) return undefined;
+    const t = setInterval(() => getAgent().then(d => {
+      setAgentRun(d.run);
+      if (d.run.status !== 'running') {
+        getLatest().then(l => {
+          if (!l.session || l.session.session_id !== runSession) return;
+          setSession(l.session); setJobs(l.jobs); setNotes([]); setSaved(null);
+          if (l.jobs.length) setStep(cur => (cur <= 2 ? 3 : cur));
+        }).catch(() => {});
+      }
+    }).catch(() => {}), 1200);
+    return () => clearInterval(t);
+  }, [agentBusy, runSession]);
+
+  const runAgent = async () => {
+    setError(null); setSelectedJobs(new Set());
+    try {
+      const d = await startAgent({ session_id: session.session_id, portals, brief });
+      setAgentRun(d.run); setBrief(d.brief);
+    } catch (e) { setError(errorText(e)); }
+  };
+  const hide = async company => {
+    try {
+      await hideCompany(company);
+      setJobs(prev => prev.filter(j => j.company !== company));
+      refreshSettings();
+    } catch (e) { setError(errorText(e)); }
+  };
 
   const toggle = setter => value =>
     setter(prev => (prev.includes(value) ? prev.filter(v => v !== value) : [...prev, value]));
@@ -162,6 +199,7 @@ export function useJobApply() {
     selectedJobs, toggleJob, setSelectedJobs,
     preview, openPreview, closePreview: () => setPreview(null), approveDocuments,
     apply, duplicates, startApplying, act, saved, resume, dismissSaved: () => setSaved(null),
+    agentRun, agentBusy, brief, setBrief, runAgent, haltAgent: () => stopAgent().catch(() => {}), hide,
     loading, error, setError, analyse, startSearch, reset,
   };
 }

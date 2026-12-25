@@ -1,22 +1,12 @@
-"""
-JobSearcherTool
-
-Portal tiers (ordered by ease of apply):
-  Tier 1 - No auth needed, direct apply possible
-  Tier 2 - Optional login, most jobs apply without account
-  Tier 3 - Login required
-
-Job filtering:
-  - Must contain job-related words in title
-  - Must match the selected country/location
-  - Deduplicated by URL
-"""
-
+"""Finds jobs, then keeps the ones that fit: right role, right place, named employer, recent."""
 import json
 import re
+from datetime import datetime, timezone
+
 import requests
 
 import app_settings
+import boards
 import db
 
 # Problems worth telling the user about, reset at each search
@@ -27,6 +17,11 @@ NOTES: list = []
 # ---------------------------------------------------------------------------
 
 PORTAL_CATALOGUE = {
+    "Company sites": {
+        "tier": 1, "auth": "none",
+        "description": "Straight from companies' own careers boards",
+        "url": "", "easy_apply": True, "restriction": None,
+    },
     "Adzuna": {
         "tier": 1, "auth": "none",
         "description": "Free API · direct apply links · no login",
@@ -95,16 +90,16 @@ PORTAL_CATALOGUE = {
 }
 
 COUNTRY_PORTALS = {
-    "singapore": ["Adzuna","Jobsdb","JobStreet","Indeed","MyCareersFuture","LinkedIn","Glassdoor"],
-    "india":     ["Adzuna","Naukri","Indeed","LinkedIn","Glassdoor"],
-    "australia": ["Adzuna","Seek","Indeed","LinkedIn","Glassdoor"],
-    "usa":       ["Adzuna","Indeed","TheMuse","RemoteOK","Arbeitnow","LinkedIn","Glassdoor"],
-    "uk":        ["Adzuna","Reed","Indeed","LinkedIn","Glassdoor"],
-    "malaysia":  ["Adzuna","JobStreet","Jobsdb","Indeed","LinkedIn"],
-    "uae":       ["Adzuna","Indeed","LinkedIn","Glassdoor"],
-    "germany":   ["Adzuna","Arbeitnow","Indeed","LinkedIn","Glassdoor"],
-    "canada":    ["Adzuna","Indeed","LinkedIn","Glassdoor"],
-    "default":   ["Adzuna","Indeed","RemoteOK","LinkedIn"],
+    "singapore": ["Company sites","Adzuna","Jobsdb","JobStreet","Indeed","MyCareersFuture","LinkedIn","Glassdoor"],
+    "india":     ["Company sites","Adzuna","Naukri","Indeed","LinkedIn","Glassdoor"],
+    "australia": ["Company sites","Adzuna","Seek","Indeed","LinkedIn","Glassdoor"],
+    "usa":       ["Company sites","Adzuna","Indeed","TheMuse","RemoteOK","Arbeitnow","LinkedIn","Glassdoor"],
+    "uk":        ["Company sites","Adzuna","Reed","Indeed","LinkedIn","Glassdoor"],
+    "malaysia":  ["Company sites","Adzuna","JobStreet","Jobsdb","Indeed","LinkedIn"],
+    "uae":       ["Company sites","Adzuna","Indeed","LinkedIn","Glassdoor"],
+    "germany":   ["Company sites","Adzuna","Arbeitnow","Indeed","LinkedIn","Glassdoor"],
+    "canada":    ["Company sites","Adzuna","Indeed","LinkedIn","Glassdoor"],
+    "default":   ["Company sites","Adzuna","Indeed","RemoteOK","LinkedIn"],
 }
 
 # Adzuna country codes
@@ -152,32 +147,43 @@ def _is_real_job(title: str, url: str, min_years_exp: int = 0) -> bool:
         return False
     # Filter internships for experienced candidates (>2 years exp)
     if min_years_exp > 2:
-        if any(sig in title_l for sig in INTERNSHIP_SIGNALS):
+        if any(re.search(rf"\b{re.escape(sig)}s?\b", title_l) for sig in INTERNSHIP_SIGNALS):
             return False
     # Must have at least one job signal in title
     return any(sig in title_l for sig in JOB_TITLE_SIGNALS)
 
-def _location_matches(job_location: str, expected_country: str) -> bool:
-    """Check if a job's location roughly matches the selected country."""
-    if not job_location or not expected_country:
-        return True  # can't verify, include it
-    jl = job_location.lower()
-    ec = expected_country.lower()
+PLACES = {
+    "singapore": (["singapore", "sg", "sgp"], ["apac", "asia", "southeast asia", "sea"]),
+    "india":     (["india", "ind", "bangalore", "bengaluru", "mumbai", "delhi", "gurgaon", "gurugram", "noida",
+                   "hyderabad", "chennai", "pune", "kolkata"], ["apac", "asia"]),
+    "australia": (["australia", "aus", "sydney", "melbourne", "brisbane", "perth", "adelaide", "canberra"], ["apac", "anz"]),
+    "usa":       (["usa", "us", "u.s.", "united states", "new york", "nyc", "san francisco", "california", "texas",
+                   "seattle", "boston", "chicago", "austin", "los angeles"], ["americas", "north america"]),
+    "uk":        (["uk", "gb", "united kingdom", "england", "scotland", "london", "manchester", "birmingham",
+                   "edinburgh"], ["emea", "europe"]),
+    "malaysia":  (["malaysia", "mys", "kuala lumpur", "penang", "selangor", "johor"], ["apac", "asia", "southeast asia"]),
+    "uae":       (["uae", "dubai", "abu dhabi", "united arab emirates"], ["emea", "middle east"]),
+    "germany":   (["germany", "deu", "deutschland", "berlin", "munich", "frankfurt", "hamburg", "cologne"],
+                  ["emea", "europe", "eu"]),
+    "canada":    (["canada", "can", "toronto", "vancouver", "montreal", "ottawa", "calgary"], ["americas", "north america"]),
+}
 
-    country_aliases = {
-        "singapore": ["singapore", "sg", " sg"],
-        "india":     ["india", "bangalore", "mumbai", "delhi", "hyderabad", "chennai", "pune"],
-        "australia": ["australia", "sydney", "melbourne", "brisbane", "perth", "au"],
-        "usa":       ["usa", "united states", "new york", "san francisco", "california",
-                      "texas", "seattle", "boston", "chicago", "remote"],
-        "uk":        ["uk", "united kingdom", "london", "manchester", "birmingham", "gb"],
-        "malaysia":  ["malaysia", "kuala lumpur", "kl", "penang", "my"],
-        "uae":       ["uae", "dubai", "abu dhabi", "united arab"],
-        "germany":   ["germany", "berlin", "munich", "frankfurt", "de"],
-        "canada":    ["canada", "toronto", "vancouver", "montreal", "ca"],
-    }
-    aliases = country_aliases.get(ec, [ec])
-    return any(alias in jl for alias in aliases) or "remote" in jl
+
+def _has_word(words, text):
+    return any(re.search(rf"(?<![a-z]){re.escape(w)}(?![a-z])", text) for w in words)
+
+
+def _location_matches(place: str, country: str) -> bool:
+    """Whole words only, so 'my' no longer matches Miami. Remote counts only if it's open to this region."""
+    text, country = (place or "").lower(), country.lower()
+    names, regions = PLACES.get(country, ([country], []))
+    if _has_word(names, text):
+        return True
+    if "remote" in text or "anywhere" in text:
+        rest = re.sub(r"[^a-z ]", " ", re.sub(r"remote|anywhere|worldwide|global|only|in the world|hybrid", " ", text)).strip()
+        return not rest or _has_word(regions, text)
+    return False
+
 
 # ---------------------------------------------------------------------------
 # Adzuna API
@@ -222,13 +228,14 @@ def _search_adzuna(title: str, location: str, country: str, count: int = 20) -> 
                 "location":    job_loc,
                 "country":     country.title(),
                 "url":         job_url,
-                "snippet":     r.get("description", "")[:600],
+                "snippet":     r.get("description", "")[:7000],
                 "salary":      _fmt_salary(r),
                 "posted":      _fmt_date(r.get("created", "")),
-                "applicants":  None,           # Adzuna doesn't provide
+                "posted_at":  r.get("created", ""),
                 "via":         "Adzuna",
                 "portal":      "Adzuna",
                 "source":      "adzuna_api",
+                "country_code": cc,     # Adzuna already searched this country
             })
         print(f"  [Adzuna] {len(jobs)} jobs in {cc} ({where})")
         return jobs
@@ -294,10 +301,9 @@ def _search_serper_jobs(title: str, location: str, country: str,
                 "location":   job_loc,
                 "country":    country.title(),
                 "url":        job_url,
-                "snippet":    r.get("description", r.get("snippet", ""))[:600],
+                "snippet":    (r.get("description") or r.get("snippet") or "")[:7000],
                 "salary":     r.get("salary", ""),
                 "posted":     r.get("date", ""),
-                "applicants": None,
                 "via":        r.get("via", ""),
                 "portal":     portal,
                 "source":     "serper_jobs",
@@ -326,27 +332,26 @@ def _portal_from_via(via: str) -> str:
 
 def _search_remoteok(title: str, count: int = 10) -> list:
     try:
-        headers = {"User-Agent": "Hirelark/3.1"}
+        headers = {"User-Agent": "JobLark/4.0"}
         resp    = requests.get("https://remoteok.com/api", headers=headers, timeout=10)
         resp.raise_for_status()
         data    = resp.json()
-        tl      = title.lower().split()
         jobs    = []
         for r in data[1:]:
             if not isinstance(r, dict): continue
             jt = r.get("position", "")
-            if not any(w in jt.lower() for w in tl): continue
+            if not title_fit(jt, [title]): continue
             if not _is_real_job(jt, r.get("url", "")): continue
             jobs.append({
                 "title":      jt,
                 "company":    r.get("company", ""),
-                "location":   "Remote",
+                "location":   f"Remote, {r.get('location') or ''}".strip(", "),
                 "country":    "Remote",
                 "url":        r.get("url", ""),
-                "snippet":    re.sub(r'<[^>]+>', '', r.get("description", ""))[:600],
+                "snippet":    boards.plain(r.get("description", ""))[:7000],
                 "salary":     r.get("salary", ""),
                 "posted":     _fmt_date(r.get("date", "")),
-                "applicants": None,
+                "posted_at":  r.get("date", ""),
                 "via":        "RemoteOK",
                 "portal":     "RemoteOK",
                 "source":     "remoteok_api",
@@ -375,18 +380,20 @@ def _search_arbeitnow(title: str, location: str, country: str, count: int = 15) 
             jt  = r.get("title", title)
             jl  = r.get("location", "")
             url = r.get("url", "")
+            if r.get("remote"): jl = f"{jl} (remote)"
+            if not _location_matches(jl, country) or not title_fit(jt, [title]): continue
+            when = boards._iso((r.get("created_at") or 0) * 1000)
             if not _is_real_job(jt, url, 0): continue
-            if not _location_matches(jl, country) and not r.get("remote", False): continue
             jobs.append({
                 "title":      jt,
                 "company":    r.get("company_name", ""),
                 "location":   jl or "Remote" if r.get("remote") else jl,
                 "country":    country.title(),
                 "url":        url,
-                "snippet":    re.sub(r'<[^>]+>', '', r.get("description", ""))[:600],
+                "snippet":    boards.plain(r.get("description", ""))[:7000],
                 "salary":     "",
-                "posted":     _fmt_date(str(r.get("created_at", ""))),
-                "applicants": None,
+                "posted":     _fmt_date(when),
+                "posted_at":  when,
                 "via":        "Arbeitnow",
                 "portal":     "Arbeitnow",
                 "source":     "arbeitnow_api",
@@ -406,18 +413,16 @@ def _search_themuse(title: str, location: str, country: str, count: int = 10) ->
     try:
         resp = requests.get(
             "https://www.themuse.com/api/public/jobs",
-            params={"descending": "true", "page": 1},
+            params={"descending": "true", "page": 1, "location": location.title()},
             timeout=10
         )
         resp.raise_for_status()
-        tl   = title.lower().split()
         jobs = []
         for r in resp.json().get("results", []):
             jt  = r.get("name", "")
-            if not any(w in jt.lower() for w in tl): continue
+            if not title_fit(jt, [title]): continue
             locs = [l.get("name", "") for l in r.get("locations", [])]
-            loc  = locs[0] if locs else ""
-            if loc and not _location_matches(loc, country) and country != "usa": continue
+            loc  = " / ".join(locs)
             url = r.get("refs", {}).get("landing_page", "")
             if not _is_real_job(jt, url, 0): continue
             jobs.append({
@@ -426,10 +431,10 @@ def _search_themuse(title: str, location: str, country: str, count: int = 10) ->
                 "location":   loc,
                 "country":    country.title(),
                 "url":        url,
-                "snippet":    re.sub(r'<[^>]+>', '', r.get("contents", ""))[:600],
+                "snippet":    boards.plain(r.get("contents", ""))[:7000],
                 "salary":     "",
                 "posted":     _fmt_date(r.get("publication_date", "")),
-                "applicants": None,
+                "posted_at":  r.get("publication_date", ""),
                 "via":        "TheMuse",
                 "portal":     "TheMuse",
                 "source":     "themuse_api",
@@ -442,64 +447,157 @@ def _search_themuse(title: str, location: str, country: str, count: int = 10) ->
         return []
 
 # ---------------------------------------------------------------------------
+# Fit
+# ---------------------------------------------------------------------------
+
+MAX_TITLES = 6
+AGGREGATORS = ("Adzuna", "RemoteOK", "Arbeitnow", "TheMuse")
+LEVELS = {"senior", "sr", "junior", "jr", "lead", "principal", "staff", "head", "chief", "associate", "assistant", "vp",
+          "director", "i", "ii", "iii", "iv", "mid", "intern", "internship", "graduate", "executive"}
+ROLES = {"engineer", "developer", "manager", "analyst", "scientist", "architect", "designer", "consultant", "specialist",
+         "administrator", "officer", "coordinator", "researcher", "accountant", "auditor", "nurse", "recruiter", "owner"}
+SAME = {"developer": "engineer", "engineering": "engineer", "programmer": "engineer", "swe": "software", "sre": "reliability",
+        "ml": "machine", "ai": "machine", "frontend": "software", "backend": "software", "fullstack": "software",
+        "web": "software", "analytics": "data", "bi": "data", "mlops": "machine", "devops": "platform",
+        "infrastructure": "platform", "infra": "platform", "cloud": "platform", "reliability": "platform"}
+FILLER = {"the", "and", "of", "for", "a", "in", "to", "with", "stack", "site", "learning", "intelligence", "artificial"}
+RECRUITERS = re.compile(
+    r"\b(recruit(ment|ers?|ing)?|staffing|manpower|headhunt\w*|talent (partners?|solutions|search)|executive search|"
+    r"employment agency|personnel|randstad|michael page|page personnel|robert (walters|half)|hays|adecco|kelly services|"
+    r"persolkelly|persol|jobstudio|jobster|morgan mckinley|ambition group|reeracoen|cornerstone global|hudson|"
+    r"trust recruit|people advantage|scientec|gmp group|bgc group|jac recruitment|charterhouse|argyll scott|"
+    r"phaidon|selby jennings|nicoll curtin|ethos beathchapman)\b", re.I)
+
+
+def _words(title):
+    text = re.sub(r"full[ -]stack", "fullstack", title.lower())
+    text = re.sub(r"(front|back)[ -]end", r"\1end", text)
+    return [w for w in re.findall(r"[a-z+#]+", text) if w not in FILLER and w not in LEVELS]
+
+
+def title_fit(title: str, wanted: list) -> int:
+    """0-100: how close a job title is to the best of the wanted titles."""
+    have = _words(title)
+    have_all = set(have) | {SAME[w] for w in have if w in SAME}
+    best = 0
+    for w in wanted:
+        want = _words(w)
+        roles = {SAME.get(x, x) for x in want if SAME.get(x, x) in ROLES}
+        topics = [x for x in want if SAME.get(x, x) not in ROLES]
+        if roles and not roles & have_all:
+            continue
+        exact = sum(t in have for t in topics)
+        near = sum(t not in have and SAME.get(t, t) in have_all for t in topics)
+        if topics and not exact + near:
+            continue
+        best = max(best, round(100 * (exact + 0.6 * near) / len(topics)) if topics else 70)
+    return best
+
+
+def _score(resume: dict, job: dict, fit: int) -> int:
+    """Title fit plus the share of the candidate's skills the listing names. Ten or more counts as full."""
+    skills  = [s.lower() for s in resume.get("skills", []) if s]
+    content = f"{job.get('title', '')} {job.get('snippet', '')}".lower()
+    matched = sum(1 for s in skills if re.search(rf"(?<![a-z0-9]){re.escape(s)}(?![a-z0-9])", content))
+    skill = 100 * min(matched, 10) / min(len(skills), 10) if skills else 0
+    return round(0.45 * fit + 0.55 * skill)
+
+
+def _age_days(job):
+    try:
+        when = datetime.fromisoformat(str(job.get("posted_at") or "").replace("Z", "+00:00"))
+        return (datetime.now(timezone.utc) - (when if when.tzinfo else when.replace(tzinfo=timezone.utc))).days
+    except ValueError:
+        return None
+
+
+def company_key(name):
+    text = re.sub(r"\b(pte|ltd|inc|llc|limited|private|pvt|corp|co|gmbh|plc|sdn|bhd|singapore)\b", " ", (name or "").lower())
+    return re.sub(r"[^a-z0-9]", "", text)
+
+
+# ---------------------------------------------------------------------------
 # Search
 # ---------------------------------------------------------------------------
 
-MAX_TITLES = 5
-
-
-def _score(resume: dict, job: dict) -> int:
-    """Share of the candidate's skills named in the listing. Ten or more counts as full."""
-    skills  = [s.lower() for s in resume.get("skills", []) if s]
-    if not skills:
-        return 0
-    content = f"{job.get('title', '')} {job.get('snippet', '')}".lower()
-    matched = sum(1 for s in skills if re.search(rf"(?<![a-z0-9]){re.escape(s)}(?![a-z0-9])", content))
-    return min(100, round(100 * matched / min(len(skills), 10)))
-
-
-def search(resume: dict, job_titles: list, location: str, portals: list) -> dict:
+def search(resume: dict, job_titles: list, location: str, portals: list, wanted: list = None,
+           stop=lambda: False, say=lambda text: None) -> dict:
+    """job_titles are searched for; wanted (default: the same) decides which results count as relevant."""
     NOTES.clear()
-    country   = location.lower()
+    country, prefs = location.lower(), app_settings.get()
     api_key   = app_settings.get_secret("SERPER_API_KEY")
     years     = resume.get("total_experience_years", 0) or 0
     confirmed = {p.lower() for p in portals}
-    jobs: dict = {}
+    wanted    = wanted or job_titles
+    hidden    = {company_key(c) for c in prefs["hidden_companies"]}
+    raw, dropped = [], {}
 
+    if "Company sites" in portals:
+        found, problems = boards.fetch_all(stop)
+        for jobs in found.values():
+            raw += [{**j, "portal": "Company sites", "via": "Company site", "posted": _fmt_date(j.get("posted_at") or "")}
+                    for j in jobs]
+        say(f"Read {sum(map(len, found.values())):,} openings on {len(found)} company careers boards")
+        if problems:
+            names = sorted(problems)
+            NOTES.append(f"{len(names)} company board{'' if len(names) == 1 else 's'} couldn't be read: {', '.join(names[:8])}{'…' if len(names) > 8 else ''}.")
+
+    titles = job_titles[:MAX_TITLES]
     if len(job_titles) > MAX_TITLES:
         NOTES.append(f"Only the first {MAX_TITLES} job titles were searched.")
-    google_only = [p for p in portals if p not in ("Adzuna", "RemoteOK", "Arbeitnow", "TheMuse")]
-    if google_only and not api_key:
-        NOTES.append(f"{', '.join(google_only)}: add a Serper key in Settings to search these.")
-
-    for title in job_titles[:MAX_TITLES]:
-        batch = []
+    google = [p for p in portals if p not in AGGREGATORS and p != "Company sites"]
+    if google and not api_key:
+        NOTES.append(f"{', '.join(google)}: add a Serper key in Settings to search these.")
+    for title in titles:
+        if stop():
+            break
         if "Adzuna" in portals:
-            batch += _search_adzuna(title, location, country, count=20)
+            raw += _search_adzuna(title, location, country, count=30)
         if "RemoteOK" in portals:
-            batch += _search_remoteok(title, count=8)
+            raw += _search_remoteok(title, count=15)
         if "Arbeitnow" in portals:
-            batch += _search_arbeitnow(title, location, country, count=10)
+            raw += _search_arbeitnow(title, location, country, count=20)
         if "TheMuse" in portals:
-            batch += _search_themuse(title, location, country, count=8)
-        if google_only and api_key:
-            batch += _search_serper_jobs(title, location, country, api_key, count=20)
+            raw += _search_themuse(title, location, country, count=15)
+        if google and api_key:
+            raw += _search_serper_jobs(title, location, country, api_key, count=20)
 
-        for job in batch:
-            if not str(job.get("url", "")).startswith(("http://", "https://")):
-                continue
-            if job.get("portal", "").lower() not in confirmed:
-                continue
-            if not _is_real_job(job.get("title", ""), job["url"], years):
-                continue
-            job["id"] = db.job_key(job)
-            if job["id"] in jobs:
-                continue
-            info = PORTAL_CATALOGUE.get(job["portal"], {})
-            job.update(match_score=_score(resume, job), tier=info.get("tier", 2),
-                       auth_required=info.get("auth", "optional"))
-            job.pop("applicants", None)
-            jobs[job["id"]] = job
+    def drop(reason):
+        dropped[reason] = dropped.get(reason, 0) + 1
 
-    found = sorted(jobs.values(), key=lambda j: -j["match_score"])
-    return {"jobs": found, "notes": list(dict.fromkeys(NOTES))}
+    kept, same_job = {}, {}
+    for job in raw:     # company sites come first, so they win over copies elsewhere
+        if not str(job.get("url", "")).startswith(("http://", "https://")) or job.get("portal", "").lower() not in confirmed:
+            continue
+        if not _location_matches(job.get("location", ""), country) and \
+                job.get("country_code", "-") != ADZUNA_CC.get(country, ""):
+            drop("elsewhere")
+            continue
+        fit = title_fit(job.get("title", ""), wanted)
+        if not fit or not _is_real_job(job.get("title", ""), job["url"], years):
+            drop("other roles")
+            continue
+        company = (job.get("company") or "").strip()
+        if not company:
+            drop("no employer named")
+            continue
+        if company_key(company) in hidden:
+            drop("companies you hid")
+            continue
+        if prefs["hide_recruiters"] and RECRUITERS.search(company):
+            drop("recruitment agencies")
+            continue
+        age = _age_days(job)
+        if age is not None and age > prefs["max_age_days"] and job["portal"] != "Company sites":
+            drop("old listings")
+            continue
+        job = {**job, "id": db.job_key(job)}
+        twin = (company_key(company), " ".join(sorted(_words(job["title"]))), job["title"].lower())
+        if job["id"] in kept or twin in same_job:
+            continue
+        info = PORTAL_CATALOGUE.get(job["portal"], {})
+        job.update(match_score=_score(resume, job, fit), tier=info.get("tier", 2), auth_required=info.get("auth", "optional"))
+        kept[job["id"]] = same_job[twin] = job
+
+    found = sorted(kept.values(), key=lambda j: (-j["match_score"], j["portal"] != "Company sites"))
+    return {"jobs": found, "notes": list(dict.fromkeys(NOTES)), "dropped": dropped}

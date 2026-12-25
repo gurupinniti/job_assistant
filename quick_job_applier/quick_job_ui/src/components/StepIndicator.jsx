@@ -3,7 +3,7 @@ import { Check } from 'lucide-react';
 
 const STEPS = [
   { n: 1, label: 'Resume' },
-  { n: 2, label: 'Portals' },
+  { n: 2, label: 'Find jobs' },
   { n: 3, label: 'Choose jobs' },
   { n: 4, label: 'Apply' },
 ];

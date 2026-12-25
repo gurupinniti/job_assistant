@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════
-   Hirelark — Design System
+   JobLark — Design System
    ═══════════════════════════════════════════════════════════ */
 
 /* ── Tokens ─────────────────────────────────────────────────── */
@@ -1035,3 +1035,17 @@ button { font-family: inherit; cursor: pointer; border: none; background: none; 
 .btn-primary.sticky { position: sticky; bottom: 16px; z-index: 5; opacity: 1; } .btn-primary.sticky:disabled { filter: grayscale(0.7) brightness(0.6); }
 :focus-visible { outline: 2px solid var(--accent-h); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+.field textarea, .add-company input { background: var(--bg); border: 1px solid var(--border2); border-radius: 8px; color: var(--text);
+  padding: 9px 11px; font: inherit; font-size: 0.88rem; resize: vertical; }
+.add-company { margin-bottom: 8px; } .add-company input { flex: 1; min-width: 0; }
+.agent-log { max-height: 320px; overflow-y: auto; background: var(--bg); border: 1px solid var(--border2); border-radius: 10px; padding: 12px 14px; margin: 14px 0; }
+.agent-line { display: flex; gap: 9px; font-size: 0.85rem; line-height: 1.55; color: var(--text-2); padding: 2px 0; }
+.agent-mark { width: 18px; flex-shrink: 0; text-align: center; }
+.agent-line.match { color: var(--green); } .agent-line.plan, .agent-line.search { color: var(--text); }
+.agent-line.done { color: var(--green); font-weight: 600; } .agent-line.error, .agent-line.stop { color: #FF6B7C; } .agent-line.note { color: var(--yellow); }
+.jc-agent { padding: 4px 18px 12px; font-size: 0.84rem; line-height: 1.55; } .jc-why { color: var(--green); } .jc-concern { color: var(--yellow); }
+.jc-meta-chip.drafted { color: var(--accent-h); } .jc-hide { color: var(--text-3); font-size: 0.78rem; margin: 0 auto 0 10px; } .jc-hide:hover { color: var(--text); }
+.company-list { max-height: 230px; overflow-y: auto; border: 1px solid var(--border2); border-radius: 8px; margin: 10px 0; }
+.company-row { display: grid; grid-template-columns: 1fr auto 26px; gap: 10px; align-items: center; padding: 6px 12px; font-size: 0.85rem; border-bottom: 1px solid var(--border); }
+.company-x, .hidden-chip { color: var(--text-3); font-size: 0.8rem; } .company-x:hover, .hidden-chip:hover { color: var(--text); }
+.hidden-chip { background: var(--surface2); border-radius: 999px; padding: 3px 10px; margin: 0 5px 5px 0; }

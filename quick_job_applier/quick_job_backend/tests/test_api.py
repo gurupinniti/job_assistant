@@ -13,7 +13,7 @@ from sample import make_resume
 @pytest.fixture
 def client():
     with TestClient(api.app, base_url="http://127.0.0.1") as c:
-        c.cookies.set("hirelark", "test-token")
+        c.cookies.set("joblark", "test-token")
         yield c
 
 
@@ -33,7 +33,7 @@ def fake_ai(system, user, use_cache=True):
 def test_requests_without_the_app_token_are_refused():
     with TestClient(api.app, base_url="http://127.0.0.1") as c:
         assert c.get("/settings").status_code == 403
-    with TestClient(api.app, base_url="http://evil.example", cookies={"hirelark": "test-token"}) as c:
+    with TestClient(api.app, base_url="http://evil.example", cookies={"joblark": "test-token"}) as c:
         assert c.get("/settings").status_code == 403
 
 
@@ -42,7 +42,7 @@ def test_whole_flow(client, tmp_path, monkeypatch):
     listing = {"title": "Data Engineer", "company": "Acme", "portal": "Arbeitnow", "url": "https://jobs.example/1?utm_source=x",
                "snippet": "Python"}
     listing["id"] = db.job_key(listing)
-    monkeypatch.setattr(api.job_searcher, "search", lambda *a: {"jobs": [listing], "notes": []})
+    monkeypatch.setattr(api.job_searcher, "search", lambda *a: {"jobs": [listing], "notes": [], "dropped": {}})
     started = []
     monkeypatch.setattr(api.engine, "start", started.extend)
 
@@ -91,7 +91,7 @@ def test_interrupted_jobs_are_not_called_submitted():
 
 
 def test_saved_files_are_found_after_the_rename(tmp_path):
-    old, new = tmp_path / "QuickJob", tmp_path / "Hirelark"
+    old, new = tmp_path / "QuickJob", tmp_path / "JobLark"
     job = {"title": "T", "company": "C", "url": "https://x.example/moved"}
     app_id = db.upsert_application(job, "ready", resume_path=f"{old}/uploads/cv.pdf")
     db.save_session({"id": "moved", "resume_path": f"{old}/uploads/cv.pdf"})

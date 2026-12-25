@@ -3,8 +3,8 @@ import os
 
 import db
 
-SERVICE = "Hirelark"
-OLD_SERVICE = "QuickJob"      # the app's earlier name
+SERVICE = "JobLark"
+OLD_SERVICES = ("Hirelark", "QuickJob")      # the app's earlier names
 SECRET_NAMES = ["GROQ_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
                 "SERPER_API_KEY", "ADZUNA_APP_ID", "ADZUNA_APP_KEY"]
 DEFAULTS = {
@@ -12,7 +12,11 @@ DEFAULTS = {
     "models": {},                       # provider -> model name; blank picks one
     "ollama_url": "http://127.0.0.1:11434",
     "linkedin_assist": False,
+    "hide_recruiters": True,            # recruitment agencies rarely name the employer
+    "hidden_companies": [],
+    "max_age_days": 45,
 }
+BRIEF_DEFAULTS = {"must_have": "", "avoid": "", "target": 10, "prepare": 3, "daily": False}
 PROFILE_FIELDS = ["first_name", "last_name", "email", "phone", "city", "country",
                   "linkedin", "github", "website"]
 _session_secrets = {}
@@ -29,7 +33,7 @@ def get_secret(name):
         return _session_secrets[name]
     try:
         import keyring
-        value = keyring.get_password(SERVICE, name) or keyring.get_password(OLD_SERVICE, name) or ""
+        value = next((v for v in (keyring.get_password(sv, name) for sv in (SERVICE, *OLD_SERVICES)) if v), "")
     except Exception:
         return ""
     _session_secrets[name] = value
@@ -44,7 +48,7 @@ def set_secret(name, value):
         import keyring
         if value:
             keyring.set_password(SERVICE, name, value)
-        for service in (OLD_SERVICE,) if value else (SERVICE, OLD_SERVICE):
+        for service in OLD_SERVICES if value else (SERVICE, *OLD_SERVICES):
             if keyring.get_password(service, name):
                 keyring.delete_password(service, name)
     except Exception as e:
@@ -83,3 +87,18 @@ def seed_profile(resume):
         "city": (resume.get("location") or "").split(",")[0], "linkedin": resume.get("linkedin"),
     }
     return set_profile({k: current[k] or found.get(k) or "" for k in PROFILE_FIELDS})
+
+
+def get_brief():
+    return {**BRIEF_DEFAULTS, **(db.get_kv("brief") or {})}
+
+
+def set_brief(values):
+    brief = {**get_brief(), **{k: v for k, v in values.items() if k in BRIEF_DEFAULTS}}
+    brief["target"] = max(3, min(int(brief["target"]), 25))
+    brief["prepare"] = max(0, min(int(brief["prepare"]), 5))
+    brief["daily"] = bool(brief["daily"])
+    for k in ("must_have", "avoid"):
+        brief[k] = str(brief[k])[:600]
+    db.set_kv("brief", brief)
+    return brief
