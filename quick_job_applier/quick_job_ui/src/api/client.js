@@ -1,67 +1,47 @@
 import axios from 'axios';
 
-const BASE = process.env.REACT_APP_API_URL || 'http://localhost:8001';
-const api  = axios.create({ baseURL: BASE });
+const api  = axios.create({ baseURL: '/' });
+const data = r => r.data;
 
-export const getJobTitles   = () => api.get('/job-titles').then(r => r.data.job_titles);
-
-export const getStudyPlan = (sessionId, job) =>
-  api.post('/study-plan', { session_id: sessionId, job }).then(r => r.data);
-
-export const getResumeTitles = (resumeFile, country = 'singapore') => {
-  const fd = new FormData();
-  fd.append('resume', resumeFile);
-  fd.append('country', country);
-  return api.post('/resume-job-titles', fd, {
-    headers: { 'Content-Type': 'multipart/form-data' },
-  }).then(r => r.data);
+export const errorText = e => {
+  const detail = e.response?.data?.detail;
+  return typeof detail === 'string' ? detail : e.message;
 };
-export const getCountries   = () => api.get('/countries').then(r => r.data);
 
-export const uploadResume   = (formData) =>
-  api.post('/upload-resume', formData, {
-    headers: { 'Content-Type': 'multipart/form-data' },
-  }).then(r => r.data);
+export const getJobTitles    = () => api.get('/job-titles').then(r => r.data.job_titles);
+export const getCountries    = () => api.get('/countries').then(data);
+export const getLatest       = () => api.get('/sessions/latest').then(data);
+export const getResumeTitles = file => {
+  const fd = new FormData();
+  fd.append('resume', file);
+  return api.post('/resume-job-titles', fd).then(data);
+};
+export const uploadResume    = fd => api.post('/upload-resume', fd).then(data);
+export const searchJobs      = (session_id, confirmed_portals, confirmed_job_titles) =>
+  api.post('/search-jobs', { session_id, confirmed_portals, confirmed_job_titles }).then(data);
+export const getSearchStatus = id => api.get(`/search-status/${id}`).then(data);
 
-export const searchJobs     = (sessionId, confirmedPortals, confirmedJobTitles = []) =>
-  api.post('/search-jobs', {
-    session_id:            sessionId,
-    confirmed_portals:     confirmedPortals,
-    confirmed_job_titles:  confirmedJobTitles,   // user final title selection
-  }).then(r => r.data);
+export const previewResume   = (session_id, job_id, refresh = false) =>
+  api.post('/preview-resume', { session_id, job_id, refresh }).then(data);
+export const saveDocuments   = body => api.post('/documents', body).then(data);
+export const getStudyPlan    = (session_id, job_id) =>
+  api.post('/study-plan', { session_id, job_id }).then(r => r.data.study_plan);
 
-export const getSearchStatus = (sessionId) =>
-  api.get(`/search-status/${sessionId}`).then(r => r.data);
+export const applyJobs       = (session_id, job_ids, apply_again = []) =>
+  api.post('/apply', { session_id, job_ids, apply_again }).then(data);
+export const getApplyStatus  = () => api.get('/apply-status').then(data);
+export const applyAction     = (id, action) => api.post('/apply-action', { id, action }).then(data);
 
-export const selectJobs     = (sessionId, selectedJobs) =>
-  api.post('/select-jobs', {
-    session_id:    sessionId,
-    selected_jobs: selectedJobs,
-  }).then(r => r.data);
+export const getSettings     = () => api.get('/settings').then(data);
+export const saveSettings    = body => api.put('/settings', body).then(data);
+export const testAi          = () => api.post('/settings/test-ai').then(data);
+export const getModels       = provider => api.get(`/settings/models/${provider}`).then(r => r.data.models);
 
-export const applyJobs      = (sessionId) =>
-  api.post('/apply', { session_id: sessionId }).then(r => r.data);
+export const getApplications   = () => api.get('/applications').then(r => r.data.applications);
+export const editApplication   = (id, body) => api.patch(`/applications/${id}`, body).then(data);
+export const deleteApplication = id => api.delete(`/applications/${id}`).then(data);
+export const openDocuments     = () => api.post('/open-documents').then(data);
 
-export const getApplyStatus = (sessionId) =>
-  api.get(`/apply-status/${sessionId}`).then(r => r.data);
-
-export const previewResume  = (sessionId, job) =>
-  api.post('/preview-resume', { session_id: sessionId, job }).then(r => r.data);
-
-export const getTailoredPdfUrl   = (sessionId, jobId, doc = "resume") =>
-  `${BASE}/preview-resume-pdf/${sessionId}/${encodeURIComponent(jobId)}?doc=${doc}`;
-
-export const getResumePdfUrl     = (sessionId) =>
-  `${BASE}/resume-pdf/${sessionId}`;
-
-export const listAppliedResumes  = () =>
-  api.get('/applied-resumes').then(r => r.data);
-
-export const deleteAppliedResume = (folderName) =>
-  api.delete(`/applied-resumes/${folderName}`).then(r => r.data);
-
-export const getGeneratedPdfUrl  = (folderName, type = 'resume') =>
-  `${BASE}/applied-resumes/${folderName}/pdf?type=${type}`;
-
-export const getDownloadUrl = (sessionId, jobId, fileType) =>
-  `${BASE}/download/${sessionId}/${jobId}/${fileType}`;
+export const resumePdfUrl      = sid => `/resume-pdf/${sid}`;
+export const documentPdfUrl    = (sid, jobId, doc, v) => `/document-pdf/${sid}/${jobId}?doc=${doc}&v=${v}`;
+export const applicationPdfUrl = (id, doc) => `/applications/${id}/pdf?doc=${doc}`;

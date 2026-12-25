@@ -1,31 +1,11 @@
-import re
+"""Reads a resume PDF into structured fields."""
 import json
-from pathlib import Path
-from typing import Type, Any
-from pydantic import BaseModel, Field
-from langchain_core.tools import BaseTool
-from langchain_core.messages import HumanMessage, SystemMessage
+import re
+
+import llm
 
 
-def _clean_json(raw: str) -> str:
-    """Strip markdown fences and any leading/trailing noise from LLM output."""
-    raw = raw.strip()
-    # Remove ```json ... ``` or ``` ... ```
-    raw = re.sub(r'^```(?:json)?\s*', '', raw)
-    raw = re.sub(r'\s*```$', '', raw)
-    return raw.strip()
-
-
-class ResumeParserInput(BaseModel):
-    file_path: str = Field(description="Path to the uploaded resume PDF")
-
-
-class ResumeParserTool(BaseTool):
-    name: str = "resume_parser"
-    description: str = "Parses a resume PDF and extracts structured information."
-    args_schema: Type[BaseModel] = ResumeParserInput
-    llm: Any
-
+class ResumeParser:
     # ------------------------------------------------------------------
     # Text extraction — tries multiple libraries
     # ------------------------------------------------------------------
@@ -42,7 +22,7 @@ class ResumeParserTool(BaseTool):
         return "\n".join(page.extract_text() or "" for page in reader.pages)
 
     def _extract_text_pymupdf(self, path: str) -> str:
-        import fitz  # PyMuPDF
+        import pymupdf as fitz
         doc = fitz.open(path)
         return "\n".join(page.get_text() for page in doc)
 
@@ -89,21 +69,12 @@ class ResumeParserTool(BaseTool):
             '  "languages": ["English"],\n'
             '  "total_experience_years": 0\n'
             "}\n\n"
-            f"Resume text:\n{raw_text[:5000]}"
+            f"Resume text:\n{raw_text[:12000]}"
         )
-        response = self.llm.invoke([
-            SystemMessage(content="You are a resume parsing expert. Return ONLY valid JSON. No markdown fences."),
-            HumanMessage(content=prompt),
-        ])
-        raw = response.content if isinstance(response.content, str) else str(response.content)
-        raw = _clean_json(raw)
-
-        # Find the JSON object even if there's surrounding text
-        match = re.search(r'\{.*\}', raw, re.DOTALL)
-        if match:
-            raw = match.group(0)
-
-        return json.loads(raw)
+        parsed = llm.ask_json(
+            "You are a resume parsing expert. Never guess missing fields; leave them empty.", prompt)
+        parsed["_parse_method"] = "ai"
+        return parsed
 
     # ------------------------------------------------------------------
     # Fallback: build minimal dict from raw text if LLM fails
@@ -113,7 +84,7 @@ class ResumeParserTool(BaseTool):
         """Best-effort extraction without LLM."""
         lines  = [l.strip() for l in raw_text.splitlines() if l.strip()]
         emails = re.findall(r'[\w.+-]+@[\w-]+\.[a-zA-Z]+', raw_text)
-        phones = re.findall(r'[\+\(]?[\d\s\-\(\)]{9,15}', raw_text)
+        phones = re.findall(r'\+?\(?\d[\d \-()]{7,16}\d', raw_text)
 
         return {
             "name":                   lines[0] if lines else "Unknown",
@@ -159,7 +130,7 @@ class ResumeParserTool(BaseTool):
         if emails: result["email"] = emails[0]
 
         # Phone
-        phones = re.findall(r'[\+\(]?[\d\s\-\(\)]{9,15}', raw_text)
+        phones = re.findall(r'\+?\(?\d[\d \-()]{7,16}\d', raw_text)
         if phones: result["phone"] = phones[0].strip()
 
         # LinkedIn
@@ -186,30 +157,14 @@ class ResumeParserTool(BaseTool):
         print(f"  [ResumeParser] Regex fallback: {result.get('name')} | {len(result.get('skills',[]))} skills")
         return json.dumps(result, indent=2)
 
-    def _run(self, file_path: str) -> str:
-        print(f"  [ResumeParser] Parsing: {file_path}")
-
-        # Step 1: Extract text
+    def parse(self, file_path: str) -> dict:
         raw_text = self._extract_text(file_path)
         if not raw_text.strip():
-            return json.dumps({
-                "error": "Could not extract text from PDF. Make sure pdfplumber or pypdf is installed.",
-                "fix":   "pip install pdfplumber pypdf"
-            })
-
-        # Step 2: Parse with LLM
+            raise ValueError("No text found in this PDF. If it is a scan, export a text PDF and try again.")
         try:
-            parsed = self._parse_with_llm(raw_text)
-            print(f"  [ResumeParser] OK: {parsed.get('name')} | {parsed.get('total_experience_years')}yrs")
-            return json.dumps(parsed, indent=2)
-        except json.JSONDecodeError as e:
-            print(f"  [ResumeParser] LLM returned invalid JSON: {e} — using minimal fallback")
-            parsed = self._extract_minimal(raw_text)
-            return json.dumps(parsed, indent=2)
-        except Exception as e:
-            print(f"  [ResumeParser] LLM failed: {e} — using minimal fallback")
-            parsed = self._extract_minimal(raw_text)
-            return json.dumps(parsed, indent=2)
-
-    async def _arun(self, file_path: str) -> str:
-        return self._run(file_path)
+            result = self._parse_with_llm(raw_text)
+        except llm.LLMError as e:
+            result = json.loads(self._run_regex_only(file_path))
+            result["_parse_error"] = str(e)
+        result["_raw_text"] = raw_text
+        return result

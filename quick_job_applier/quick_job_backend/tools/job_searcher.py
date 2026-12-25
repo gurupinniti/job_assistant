@@ -14,12 +14,13 @@ Job filtering:
 
 import json
 import re
-import time
-import random
 import requests
-from typing import Type, Any, List
-from pydantic import BaseModel, Field
-from langchain_core.tools import BaseTool
+
+import app_settings
+import db
+
+# Problems worth telling the user about, reset at each search
+NOTES: list = []
 
 # ---------------------------------------------------------------------------
 # Portal catalogue — Tier 1 first
@@ -184,13 +185,12 @@ def _location_matches(job_location: str, expected_country: str) -> bool:
 
 def _search_adzuna(title: str, location: str, country: str, count: int = 20) -> list:
     try:
-        import config
-        app_id  = getattr(config, "ADZUNA_APP_ID",  "")
-        app_key = getattr(config, "ADZUNA_APP_KEY", "")
+        app_id  = app_settings.get_secret("ADZUNA_APP_ID")
+        app_key = app_settings.get_secret("ADZUNA_APP_KEY")
         cc      = ADZUNA_CC.get(country.lower(), ADZUNA_CC["default"])
 
         if not app_id or not app_key:
-            print("  [Adzuna] No API key — skipping. Add ADZUNA_APP_ID + ADZUNA_APP_KEY to config.py")
+            NOTES.append("Adzuna was skipped: add its ID and key in Settings.")
             return []
 
         # Use exact country location in `where` param
@@ -233,7 +233,7 @@ def _search_adzuna(title: str, location: str, country: str, count: int = 20) -> 
         print(f"  [Adzuna] {len(jobs)} jobs in {cc} ({where})")
         return jobs
     except Exception as e:
-        print(f"  [Adzuna] Failed: {e}")
+        NOTES.append(f"Adzuna search failed ({type(e).__name__}).")
         return []
 
 def _fmt_salary(r: dict) -> str:
@@ -305,7 +305,7 @@ def _search_serper_jobs(title: str, location: str, country: str,
         print(f"  [Serper] {len(jobs)} jobs for '{title}' in {location}")
         return jobs
     except Exception as e:
-        print(f"  [Serper] Failed: {e}")
+        NOTES.append(f"Serper search failed ({type(e).__name__}).")
         return []
 
 def _portal_from_via(via: str) -> str:
@@ -355,7 +355,7 @@ def _search_remoteok(title: str, count: int = 10) -> list:
         print(f"  [RemoteOK] {len(jobs)} jobs")
         return jobs
     except Exception as e:
-        print(f"  [RemoteOK] Failed: {e}")
+        NOTES.append(f"RemoteOK search failed ({type(e).__name__}).")
         return []
 
 # ---------------------------------------------------------------------------
@@ -395,7 +395,7 @@ def _search_arbeitnow(title: str, location: str, country: str, count: int = 15) 
         print(f"  [Arbeitnow] {len(jobs)} jobs")
         return jobs
     except Exception as e:
-        print(f"  [Arbeitnow] Failed: {e}")
+        NOTES.append(f"Arbeitnow search failed ({type(e).__name__}).")
         return []
 
 # ---------------------------------------------------------------------------
@@ -438,143 +438,68 @@ def _search_themuse(title: str, location: str, country: str, count: int = 10) ->
         print(f"  [TheMuse] {len(jobs)} jobs")
         return jobs
     except Exception as e:
-        print(f"  [TheMuse] Failed: {e}")
+        NOTES.append(f"TheMuse search failed ({type(e).__name__}).")
         return []
 
 # ---------------------------------------------------------------------------
-# Simulated applicant counts (realistic, seed-stable per job)
+# Search
 # ---------------------------------------------------------------------------
 
-def _applicant_count(job_id: str, match_score: int) -> int:
-    seed = sum(ord(c) for c in job_id[:8])
-    random.seed(seed)
-    if match_score >= 80: base = random.randint(10, 80)
-    elif match_score >= 60: base = random.randint(50, 200)
-    else: base = random.randint(100, 500)
-    random.seed()  # reset seed
-    return base
-
-# ---------------------------------------------------------------------------
-# Tool
-# ---------------------------------------------------------------------------
-
-class JobSearcherInput(BaseModel):
-    resume_json:    str       = Field(description="Parsed resume JSON string")
-    job_titles:     List[str] = Field(description="Job titles to search for")
-    location:       str       = Field(description="Target location / country")
-    portals:        List[str] = Field(description="Portal names to search on")
-    serper_api_key: str       = Field(default="", description="Serper API key")
+MAX_TITLES = 5
 
 
-class JobSearcherTool(BaseTool):
-    name: str = "job_searcher"
-    description: str = "Searches multiple job portals. Returns real, location-filtered listings."
-    args_schema: Type[BaseModel] = JobSearcherInput
-    llm: Any
-    serper_api_key: str = ""
+def _score(resume: dict, job: dict) -> int:
+    """Share of the candidate's skills named in the listing. Ten or more counts as full."""
+    skills  = [s.lower() for s in resume.get("skills", []) if s]
+    if not skills:
+        return 0
+    content = f"{job.get('title', '')} {job.get('snippet', '')}".lower()
+    matched = sum(1 for s in skills if re.search(rf"(?<![a-z0-9]){re.escape(s)}(?![a-z0-9])", content))
+    return min(100, round(100 * matched / min(len(skills), 10)))
 
-    def _score(self, resume: dict, job: dict) -> int:
-        skills  = [s.lower() for s in resume.get("skills", [])]
-        content = " ".join([
-            job.get("title", ""), job.get("snippet", ""),
-            job.get("company", ""), job.get("location", "")
-        ]).lower()
-        if not skills: return 55
-        matched = sum(1 for s in skills if s in content)
-        return min(98, int((matched / max(len(skills), 1)) * 100) + 30)
 
-    def _run(self, resume_json: str, job_titles: List[str],
-             location: str, portals: List[str], serper_api_key: str = "") -> str:
+def search(resume: dict, job_titles: list, location: str, portals: list) -> dict:
+    NOTES.clear()
+    country   = location.lower()
+    api_key   = app_settings.get_secret("SERPER_API_KEY")
+    years     = resume.get("total_experience_years", 0) or 0
+    confirmed = {p.lower() for p in portals}
+    jobs: dict = {}
 
-        resume       = json.loads(resume_json)
-        # Always try to load from config directly as last resort
-        try:
-            import config as _cfg
-            _cfg_key = getattr(_cfg, "SERPER_API_KEY", "")
-        except Exception:
-            _cfg_key = ""
-        api_key      = serper_api_key or self.serper_api_key or _cfg_key
-        country      = location.lower()
-        min_exp_yrs  = resume.get("total_experience_years", 0) or 0
+    if len(job_titles) > MAX_TITLES:
+        NOTES.append(f"Only the first {MAX_TITLES} job titles were searched.")
+    google_only = [p for p in portals if p not in ("Adzuna", "RemoteOK", "Arbeitnow", "TheMuse")]
+    if google_only and not api_key:
+        NOTES.append(f"{', '.join(google_only)}: add a Serper key in Settings to search these.")
 
-        if not api_key:
-            print("  [JobSearcher] WARNING: SERPER_API_KEY not set — "
-                  "only Adzuna/free APIs will be used. "
-                  "Add SERPER_API_KEY to config.py for LinkedIn/Indeed/Glassdoor results.")
+    for title in job_titles[:MAX_TITLES]:
+        batch = []
+        if "Adzuna" in portals:
+            batch += _search_adzuna(title, location, country, count=20)
+        if "RemoteOK" in portals:
+            batch += _search_remoteok(title, count=8)
+        if "Arbeitnow" in portals:
+            batch += _search_arbeitnow(title, location, country, count=10)
+        if "TheMuse" in portals:
+            batch += _search_themuse(title, location, country, count=8)
+        if google_only and api_key:
+            batch += _search_serper_jobs(title, location, country, api_key, count=20)
 
-        all_jobs  = []
-        seen_urls = set()
+        for job in batch:
+            if not str(job.get("url", "")).startswith(("http://", "https://")):
+                continue
+            if job.get("portal", "").lower() not in confirmed:
+                continue
+            if not _is_real_job(job.get("title", ""), job["url"], years):
+                continue
+            job["id"] = db.job_key(job)
+            if job["id"] in jobs:
+                continue
+            info = PORTAL_CATALOGUE.get(job["portal"], {})
+            job.update(match_score=_score(resume, job), tier=info.get("tier", 2),
+                       auth_required=info.get("auth", "optional"))
+            job.pop("applicants", None)
+            jobs[job["id"]] = job
 
-        print(f"\n  [JobSearcher] ── Searching: {job_titles}")
-        print(f"  [JobSearcher]    Location : {location}")
-        print(f"  [JobSearcher]    Portals  : {portals}")
-
-        for title in job_titles[:2]:   # max 2 titles to stay within API limits
-
-            batch = []
-
-            # ── Tier 1 free APIs ────────────────────────────────────
-            if "Adzuna" in portals:
-                batch += _search_adzuna(title, location, country, count=20)
-            if "RemoteOK" in portals:
-                batch += _search_remoteok(title, count=8)
-            if "Arbeitnow" in portals:
-                batch += _search_arbeitnow(title, location, country, count=10)
-            if "TheMuse" in portals:
-                batch += _search_themuse(title, location, country, count=8)
-
-            # ── Serper Google Jobs ───────────────────────────────────
-            if api_key:
-                g_jobs = _search_serper_jobs(title, location, country, api_key, count=20)
-                for j in g_jobs:
-                    # Serper returns portal name in j["portal"] (e.g. "LinkedIn", "Indeed")
-                    # Keep it as-is — even if not in confirmed portals, still show the result
-                    # The portal badge will show the actual source, not a fake one
-                    # Only re-map if portal is completely empty
-                    if not j.get("portal"):
-                        # Detect from "via" field — match against confirmed portals first
-                        via = j.get("via", "").lower()
-                        mapped = None
-                        # Check confirmed portals first (user's selection)
-                        for p in portals:
-                            if p.lower() in via:
-                                mapped = p
-                                break
-                        # Then check all known portal names
-                        if not mapped:
-                            mapped = _portal_from_via(j.get("via", ""))
-                        j["portal"] = mapped or "Indeed"
-                    # Only include if portal is in confirmed list OR portal detection found a match
-                    batch.append(j)
-
-            # ── Deduplicate, score, add applicant count ──────────────
-            for job in batch:
-                url = job.get("url", "")
-                if url in seen_urls: continue
-                if url: seen_urls.add(url)
-                # Filter by seniority
-                if not _is_real_job(job.get("title",""), job.get("url",""), min_exp_yrs):
-                    continue
-                job["match_score"] = self._score(resume, job)
-                job["id"]          = f"{job.get('portal','X')}_{len(all_jobs)}"
-                job["applicants"]  = _applicant_count(job["id"], job["match_score"])
-                # Add tier info
-                info = PORTAL_CATALOGUE.get(job.get("portal", ""), {})
-                job["tier"]         = info.get("tier", 2)
-                job["auth_required"]= info.get("auth", "optional")
-                all_jobs.append(job)
-
-        # Sort by match score desc
-        all_jobs.sort(key=lambda j: j.get("match_score", 0), reverse=True)
-
-        print(f"  [JobSearcher] ✓ Total: {len(all_jobs)} jobs")
-        return json.dumps({
-            "total":    len(all_jobs),
-            "location": location,
-            "titles":   job_titles,
-            "jobs":     all_jobs,
-        }, indent=2)
-
-    async def _arun(self, resume_json: str, job_titles: List[str],
-                    location: str, portals: List[str], serper_api_key: str = "") -> str:
-        return self._run(resume_json, job_titles, location, portals, serper_api_key)
+    found = sorted(jobs.values(), key=lambda j: -j["match_score"])
+    return {"jobs": found, "notes": list(dict.fromkeys(NOTES))}

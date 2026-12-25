@@ -2,10 +2,10 @@ import React from 'react';
 import { Check } from 'lucide-react';
 
 const STEPS = [
-  { n: 1, label: 'Resume & Preferences' },
-  { n: 2, label: 'Confirm Portals'      },
-  { n: 3, label: 'Select Jobs'          },
-  { n: 4, label: 'Apply & Status'       },
+  { n: 1, label: 'Resume' },
+  { n: 2, label: 'Portals' },
+  { n: 3, label: 'Choose jobs' },
+  { n: 4, label: 'Apply' },
 ];
 
 export default function StepIndicator({ current, onGoToStep }) {

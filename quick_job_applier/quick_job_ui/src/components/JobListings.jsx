@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
-import { ExternalLink, CheckSquare, Square, Users, ChevronDown, ChevronUp, Eye, BookOpen, Building2, TrendingUp } from 'lucide-react';
-import { getTailoredPdfUrl, getResumePdfUrl, getStudyPlan } from '../api/client';
+import React, { useEffect, useState } from 'react';
+import { ExternalLink, CheckSquare, Square, ChevronDown, ChevronUp, Eye, BookOpen, Building2, TrendingUp } from 'lucide-react';
+import { documentPdfUrl, errorText, getStudyPlan, resumePdfUrl } from '../api/client';
 
 const PORTAL_COLORS = {
   LinkedIn: '#0077B5', Indeed: '#003A9B', JobStreet: '#E4002B',
@@ -30,145 +30,22 @@ function ScoreRing({ score }) {
   );
 }
 
-// ── Inline PDF with text fallback ─────────────────────────────
-function InlinePdf({ url, text }) {
-  const [useText, setUseText] = useState(false);
-  if (useText || !url) {
-    return <pre className="resume-preview-text">{text || 'Not available'}</pre>;
-  }
-  return (
-    <div className="inline-pdf-wrap">
-      <iframe src={url} title="PDF Preview" className="inline-pdf-frame"
-        onError={() => setUseText(true)}/>
-      <div className="inline-pdf-actions">
-        <a href={url} target="_blank" rel="noreferrer" className="pdf-open-new-tab">↗ Open in new tab</a>
-        <button className="pdf-text-toggle" onClick={() => setUseText(true)}>Show as text</button>
-      </div>
-    </div>
-  );
-}
-
-// ── Edit Summary tab ─────────────────────────────────────────
-function EditSummaryTab({ summary, rewritten }) {
-  const changes = summary?.changes || [];
-  return (
-    <div className="edit-summary-wrap">
-      {changes.length === 0 ? (
-        <div className="study-empty">
-          {rewritten?.experience
-            ? 'Resume was enhanced. Detailed change log not available for this version.'
-            : 'No edit summary available.'}
-        </div>
-      ) : (
-        <>
-          <div className="edit-summary-intro">
-            <span className="edit-count-badge">{changes.length} change{changes.length !== 1 ? 's' : ''}</span>
-            {' '}made to the most recent 2 experience entries.
-          </div>
-          <div className="edit-items">
-            {changes.map((c, i) => (
-              <div key={i} className="edit-item">
-                <div className="edit-item-header">
-                  <span className="edit-num">#{i + 1}</span>
-                  <span className="edit-reason">{c.reason || 'Updated for JD alignment'}</span>
-                </div>
-                <div className="edit-row">
-                  <div className="edit-col">
-                    <div className="edit-col-label before">Before</div>
-                    <div className="edit-text edit-before">{c.original || '—'}</div>
-                  </div>
-                  <div className="edit-arrow">→</div>
-                  <div className="edit-col">
-                    <div className="edit-col-label after">After</div>
-                    <div className="edit-text edit-after">{c.updated || '—'}</div>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </>
-      )}
-      {rewritten?.skills && (
-        <div className="edit-skills-section">
-          <div className="study-section-title">Updated skills order</div>
-          <pre className="edit-skills-text">{rewritten.skills.slice(0, 600)}</pre>
-        </div>
-      )}
-    </div>
-  );
-}
-
 // ── Study Plan tab ────────────────────────────────────────────
-function StudyPlanTab({ plan, job, sessionId, onPlanLoaded }) {
-  const [loading,   setLoading]   = React.useState(false);
-  const [localPlan, setLocalPlan] = React.useState(plan);
-  const [error,     setError]     = React.useState(null);
-  const hasFetched = React.useRef(false);
+function StudyPlanTab({ job, sessionId }) {
+  const [plan, setPlan]   = useState(null);
+  const [error, setError] = useState(null);
+  const load = () => {
+    setError(null);
+    getStudyPlan(sessionId, job.id).then(setPlan).catch(e => setError(errorText(e)));
+  };
+  useEffect(load, [job.id, sessionId]); // eslint-disable-line
 
-  const isValidPlan = (p) =>
-    p && Array.isArray(p.study_plan) && p.study_plan.length > 0;
-
-  // Sync when parent provides an updated plan
-  React.useEffect(() => {
-    if (isValidPlan(plan)) {
-      setLocalPlan(plan);
-      hasFetched.current = true;
-    }
-  }, [plan]);
-
-  const fetchPlan = React.useCallback(async () => {
-    if (!job || !sessionId || loading) return;
-    setLoading(true); setError(null);
-    try {
-      const data = await getStudyPlan(sessionId, job);
-      const p = data.study_plan || data;
-      setLocalPlan(p);
-      hasFetched.current = true;
-      if (onPlanLoaded) onPlanLoaded(p);
-    } catch (e) {
-      setError('Could not generate study plan: ' + (e.response?.data?.detail || e.message));
-    } finally {
-      setLoading(false);
-    }
-  }, [job, sessionId, loading, onPlanLoaded]);
-
-  // Auto-fetch on first render if plan is missing or empty
-  React.useEffect(() => {
-    if (!isValidPlan(localPlan) && !hasFetched.current && sessionId && job) {
-      hasFetched.current = true;  // prevent double-fetch
-      fetchPlan();
-    }
-  }, []); // eslint-disable-line
-
-  const activePlan = localPlan;
-  const hasItems = isValidPlan(activePlan);
-  const hasInfo  = activePlan && (activePlan.company_overview || activePlan.missing_skills_to_learn?.length > 0);
-
-  if (!hasItems && !hasInfo) {
-    return (
-      <div className="study-empty">
-        {loading ? (
-          <div className="study-auto-loading">
-            <span className="spinner-sm"/>
-            <span>Generating your study plan…</span>
-          </div>
-        ) : (
-          <>
-            <div style={{marginBottom:10}}>Study plan not available for this job.</div>
-            {error && <div className="modal-error" style={{marginBottom:10}}>⚠ {error}</div>}
-            <button className="study-retry-btn" onClick={fetchPlan} disabled={loading}>
-              ↻ Try Again
-            </button>
-          </>
-        )}
-      </div>
-    );
-  }
+  if (error) return <div className="study-empty"><div className="modal-error">{error}</div><button className="study-retry-btn" onClick={load}>Try again</button></div>;
+  if (!plan) return <div className="study-empty"><span className="spinner-sm"/> Writing your study plan…</div>;
+  const activePlan = plan;
 
   return (
     <div className="study-plan-wrap">
-      {loading && <div className="study-loading"><span className="spinner-sm"/> Updating study plan...</div>}
-
       {/* Company overview */}
       {activePlan.company_overview && (
         <div className="study-company-card">
@@ -238,171 +115,115 @@ function StudyPlanTab({ plan, job, sessionId, onPlanLoaded }) {
   );
 }
 
-// ── Resume Preview Modal ──────────────────────────────────────
-function ResumePreviewModal({ job, preview, loading, onClose }) {
-  const [activeTab, setActiveTab] = useState('resume');
-  if (!job) return null;
+// ── Review modal: the user approves every change ──────────────
+function ReviewModal({ preview, sessionId, onApprove, onRetry, onClose }) {
+  const { job, data, loading, error } = preview;
+  const [tab, setTab]             = useState('changes');
+  const [accepted, setAccepted]   = useState(new Set());
+  const [cover, setCover]         = useState('');
+  const [useCover, setUseCover]   = useState(false);
+  const [version, setVersion]     = useState(0);
+  const [result, setResult]       = useState(null);
+  const [busy, setBusy]           = useState(false);
 
-  const scoreColor = !preview?.match_score ? '#6B6B8A'
-    : preview.match_score >= 70 ? '#00D68F'
-    : preview.match_score >= 45 ? '#F7C948' : '#F0364C';
+  useEffect(() => {
+    if (!data) return;
+    setAccepted(new Set(data.saved?.accepted || []));
+    setCover(data.saved?.cover_text || data.cover_text || '');
+    setUseCover(!!data.saved?.cover);
+    setResult(null);
+  }, [data]);
 
-  const resumeUrl = preview?.sessionId
-    ? getTailoredPdfUrl(preview.sessionId, preview.jobId, 'resume')
-    : null;
-  const coverUrl = preview?.sessionId
-    ? getTailoredPdfUrl(preview.sessionId, preview.jobId, 'cover')
-    : null;
+  const toggle = id => setAccepted(prev => {
+    const next = new Set(prev);
+    next.has(id) ? next.delete(id) : next.add(id);
+    return next;
+  });
+  const save = async () => {
+    setBusy(true); setResult(null);
+    try {
+      const view = await onApprove(job, [...accepted], useCover ? cover : '');
+      setVersion(v => v + 1);
+      setResult({ ok: true, text: view.skipped.length
+        ? `Saved. ${view.skipped.length} approved change${view.skipped.length > 1 ? 's were' : ' was'} too long for the layout, so the original wording stayed.`
+        : 'Saved for this job.' });
+      setTab('resume');
+    } catch (e) { setResult({ ok: false, text: errorText(e) }); }
+    finally { setBusy(false); }
+  };
+  const saved = version > 0 || data?.saved;
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-card modal-card-wide" onClick={e => e.stopPropagation()}>
+    <div className="modal-overlay">
+      <div className="modal-card modal-card-wide" role="dialog" aria-label="Tailor resume">
         <div className="modal-header">
           <div>
-            <div className="modal-title">Tailored Resume Preview</div>
-            <div className="modal-sub">
-              {job.title}{job.company ? ` @ ${job.company}` : ''}
-              {job.location ? ` · ${job.location}` : ''}
-            </div>
+            <div className="modal-title">{job.title}</div>
+            <div className="modal-sub">{[job.company, job.location].filter(Boolean).join(' · ')}</div>
           </div>
-          <button className="modal-close" onClick={onClose}>✕</button>
+          <button className="modal-close" onClick={onClose} aria-label="Close">✕</button>
         </div>
-
         <div className="modal-body">
-          {loading ? (
-            <div className="modal-loading">
-              <div className="spinner"/>
-              <span>Generating tailored resume for {job.company || job.portal}…<br/>
-                <small style={{color:'var(--text-3)'}}>This takes 30–60 seconds</small>
-              </span>
+          {loading && <div className="modal-loading"><div className="spinner"/> Reading the job and your resume…</div>}
+          {error && (
+            <div className="study-empty">
+              <div className="modal-error">{error}</div>
+              <p>You can still select this job and apply with your original resume.</p>
+              <button className="btn-small" onClick={() => onRetry(job)}>Try again</button>
             </div>
-          ) : preview?.error ? (
-            <div className="modal-error">⚠ {preview.error}</div>
-          ) : preview?.llm_failed ? (
-            <div className="preview-fallback-wrap">
-              <div className="preview-fallback-banner">
-                <span className="preview-fallback-icon">⚠</span>
-                <div>
-                  <div className="preview-fallback-title">
-                    AI enhancement unavailable — showing original resume
-                  </div>
-                  <div className="preview-fallback-sub">
-                    The LLM service hit its rate limit. Your <strong>original uploaded resume</strong> and
-                    a basic cover letter will be used if you proceed.
-                    You can still apply — the original resume is a valid submission.
-                  </div>
-                  <div className="preview-fallback-error">{preview.llm_error}</div>
-                </div>
+          )}
+          {data && <>
+            <div className="preview-match-bar">
+              <strong>{data.verdict || 'Match'}{data.match_score != null && `, ${data.match_score}%`}</strong>
+              <div className="preview-skills-row">
+                {data.matched_skills?.slice(0, 8).map(s => <span key={s} className="preview-skill matched">✓ {s}</span>)}
+                {data.missing_skills?.slice(0, 6).map(s => <span key={s} className="preview-skill missing" title="The job asks for this, and your resume doesn't mention it">{s}</span>)}
               </div>
-              <div className="preview-confirm-row">
-                <span className="preview-confirm-label">Proceed with original resume?</span>
-                <span className="preview-confirm-note">Select this job then click Apply.</span>
-              </div>
-              <div className="modal-tabs">
-                <button className={`modal-tab ${activeTab==="resume"?"active":""}`}
-                  onClick={() => setActiveTab("resume")}>📄 Original Resume</button>
-                <button className={`modal-tab ${activeTab==="cover"?"active":""}`}
-                  onClick={() => setActiveTab("cover")}>✉️ Basic Cover Letter</button>
-              </div>
-              {activeTab === "resume" && (
-                <InlinePdf
-                  url={preview.sessionId ? getResumePdfUrl(preview.sessionId) : null}
-                  text={preview.resume_text}
-                />
-              )}
-              {activeTab === "cover" && (
-                <pre className="resume-preview-text">{preview.cover_text}</pre>
-              )}
             </div>
-          ) : preview ? (
-            <>
-              {/* Score bar */}
-              <div className="preview-match-bar">
-                <div className="preview-scores-row">
-                  <div className="preview-score-item">
-                    <span className="preview-score-val" style={{color: scoreColor}}>
-                      {preview.match_score ?? '—'}%
-                    </span>
-                    <span className="preview-score-lbl">JD Match</span>
+            <div className="modal-tabs">
+              {[['changes', `Suggested changes (${data.changes.length})`], ['cover', 'Cover letter'],
+                ['resume', 'Resume PDF'], ['study', 'Study plan']].map(([id, label]) => (
+                <button key={id} className={`modal-tab ${tab === id ? 'active' : ''}`} onClick={() => setTab(id)}>{label}</button>
+              ))}
+            </div>
+            {tab === 'changes' && <>
+              <p className="set-sub">Tick the wording you want. Anything you leave unticked stays as you wrote it.</p>
+              {data.blocked > 0 && <p className="note-warn">{data.blocked} other suggestion{data.blocked > 1 ? 's were' : ' was'} removed for adding claims your resume doesn't make.</p>}
+              {data.changes.length === 0 && <div className="study-empty">{data.bullets_found
+                ? 'No wording changes suggested for this job.'
+                : "QuickJob couldn't find bullet points it can safely edit in this PDF, so your original will be used."}</div>}
+              {data.changes.map(c => (
+                <label key={c.id} className={`change ${accepted.has(c.id) ? 'on' : ''}`}>
+                  <input type="checkbox" checked={accepted.has(c.id)} onChange={() => toggle(c.id)}/>
+                  <div>
+                    <div className="change-old">{c.original}</div>
+                    <div className="change-new">{c.updated}</div>
+                    {c.reason && <div className="track-sub">{c.reason}</div>}
                   </div>
-                  <div className="preview-score-divider"/>
-                  <div className="preview-score-item">
-                    <span className="preview-score-val" style={{
-                      color: (preview.ats_score||0) >= 90 ? '#00D68F'
-                           : (preview.ats_score||0) >= 70 ? '#F7C948' : '#F0364C'
-                    }}>{preview.ats_score ?? '—'}%</span>
-                    <span className="preview-score-lbl">ATS Score</span>
-                  </div>
-                  <div className="preview-score-divider"/>
-                  <div className="preview-score-item" style={{flex:2}}>
-                    <span className="preview-score-val" style={{fontSize:'0.85rem', color: scoreColor}}>
-                      {preview.verdict || '—'}
-                    </span>
-                    <span className="preview-score-lbl">Verdict</span>
-                  </div>
-                  {preview.from_cache && <span className="cache-badge">⚡ Cached</span>}
-                </div>
-                <div className="preview-skills-row">
-                  {preview.matched_skills?.slice(0,6).map(s => (
-                    <span key={s} className="preview-skill matched">✓ {s}</span>
-                  ))}
-                  {preview.missing_skills?.slice(0,4).map(s => (
-                    <span key={s} className="preview-skill missing">+ {s}</span>
-                  ))}
-                </div>
-                {preview.ats_details?.improvements?.length > 0 && (
-                  <div className="ats-improvements">
-                    <div className="ats-imp-title">ATS Tips:</div>
-                    {preview.ats_details.improvements.slice(0,3).map((t,i) => (
-                      <div key={i} className="ats-imp-item">• {t}</div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Tabs */}
-              <div className="modal-tabs">
-                <button className={`modal-tab ${activeTab==='resume'?'active':''}`}
-                  onClick={() => setActiveTab('resume')}>📄 Enhanced Resume</button>
-                <button className={`modal-tab ${activeTab==='cover'?'active':''}`}
-                  onClick={() => setActiveTab('cover')}>✉️ Cover Letter</button>
-                <button className={`modal-tab ${activeTab==='edits'?'active':''}`}
-                  onClick={() => setActiveTab('edits')}>✏️ What Changed</button>
-                <button className={`modal-tab ${activeTab==='study'?'active':''}`}
-                  onClick={() => setActiveTab('study')}>📚 Study Plan</button>
-              </div>
-
-              {activeTab === 'edits' && (
-                <EditSummaryTab
-                  summary={preview.edit_summary}
-                  rewritten={preview.rewritten}
-                />
+                </label>
+              ))}
+            </>}
+            {tab === 'cover' && <>
+              <label className="check-row"><input type="checkbox" checked={useCover} onChange={e => setUseCover(e.target.checked)}/>
+                <span>Use this cover letter for this job</span></label>
+              {data.cover_warnings?.length > 0 && (
+                <div className="note-warn">Please check:<ul>{data.cover_warnings.map(w => <li key={w}>{w}</li>)}</ul></div>
               )}
-              {activeTab === 'resume' && (
-                <div>
-                  <div className="resume-note">
-                    ℹ️ Original resume pages preserved — experience bullets + skills section updated below to match this JD
-                  </div>
-                  <InlinePdf url={resumeUrl} text={preview.resume_text}/>
-                </div>
-              )}
-              {activeTab === 'cover' && (
-                <InlinePdf url={coverUrl} text={preview.cover_text}/>
-              )}
-              {activeTab === 'study' && (
-                <StudyPlanTab
-                  plan={preview.study_plan}
-                  job={job}
-                  sessionId={preview.sessionId}
-                  onPlanLoaded={(p) => { if(preview) preview.study_plan = p; }}
-                />
-              )}
-            </>
-          ) : null}
+              <textarea className="cover-edit" value={cover} aria-label="Cover letter" onChange={e => setCover(e.target.value)}/>
+            </>}
+            {tab === 'resume' && (
+              <iframe title="Resume PDF" className="inline-pdf-frame"
+                src={saved ? documentPdfUrl(sessionId, job.id, 'resume', version) : resumePdfUrl(sessionId)}/>
+            )}
+            {tab === 'study' && <StudyPlanTab job={job} sessionId={sessionId}/>}
+          </>}
         </div>
-
-        <div className="modal-footer">
+        <div className="modal-footer settings-footer">
+          {result && <span role="status" className={result.ok ? 'note-ok' : 'note-bad'}>{result.text}</span>}
           <button className="modal-close-btn" onClick={onClose}>Close</button>
+          {data && <button className="btn-small solid" disabled={busy} onClick={save}>
+            {busy ? 'Saving…' : `Use ${accepted.size || 'no'} change${accepted.size === 1 ? '' : 's'}${useCover ? ' + cover letter' : ''}`}
+          </button>}
         </div>
       </div>
     </div>
@@ -410,14 +231,12 @@ function ResumePreviewModal({ job, preview, loading, onClose }) {
 }
 
 // ── Single Job Card ───────────────────────────────────────────
-function JobCard({ job, checked, onToggle, onPreview }) {
+function JobCard({ job, checked, documents, onToggle, onPreview }) {
   const [expanded, setExpanded] = useState(false);
   const portalColor = PORTAL_COLORS[job.portal] || PORTAL_COLORS.default;
   const company     = job.company && job.company !== 'Company not listed' ? job.company : null;
   const snippet     = job.snippet || '';
   const shortSnip   = snippet.length > 420 ? snippet.slice(0, 420) + '…' : snippet;
-  const fallbackApplicants = React.useRef(Math.floor(Math.random() * 300 + 20)).current;
-  const applicants = job.applicants ?? fallbackApplicants;
 
   return (
     <div className={`job-card-v2 ${checked ? 'selected' : ''}`}
@@ -437,7 +256,8 @@ function JobCard({ job, checked, onToggle, onPreview }) {
             {job.location && <span className="jc-meta-chip">📍 {job.location}</span>}
             {job.salary   && <span className="jc-meta-chip salary">💰 {job.salary}</span>}
             {job.posted   && <span className="jc-meta-chip">🕐 {job.posted}</span>}
-            <span className="jc-applicants"><Users size={11}/> {applicants} applicants</span>
+            {job.applied_on && <span className="jc-meta-chip applied">Applied {new Date(job.applied_on * 1000).toLocaleDateString()}</span>}
+            {documents && <span className="jc-meta-chip applied">Documents ready</span>}
             <span className="jc-match-label" style={{
               color: (job.match_score||0) >= 70 ? '#00D68F'
                    : (job.match_score||0) >= 45 ? '#F7C948' : '#F0364C'
@@ -467,7 +287,7 @@ function JobCard({ job, checked, onToggle, onPreview }) {
       <div className="jc-actions">
         <button className="jc-preview-btn"
           onClick={e => { e.stopPropagation(); onPreview(job); }}>
-          <Eye size={14}/> Preview Tailored Resume
+          <Eye size={14}/> Tailor resume
         </button>
         <button className={`jc-select-btn ${checked ? 'selected' : ''}`}
           onClick={e => { e.stopPropagation(); onToggle(job.id); }}>
@@ -480,13 +300,11 @@ function JobCard({ job, checked, onToggle, onPreview }) {
 
 // ── Main export ───────────────────────────────────────────────
 export default function JobListings({
-  jobs, selectedJobs, onToggle, onSelectAll, onClearAll, onPreviewResume,
-  previewJob, previewData, previewLoading, onClosePreview,
+  jobs, selectedJobs, documents, sessionId, onToggle, onSelect, onPreview, preview, onClosePreview, onApprove,
 }) {
   const [filter, setFilter] = useState('all');
   const [sortBy, setSortBy] = useState('match');
 
-  const allSelected = jobs.length > 0 && jobs.every(j => selectedJobs.has(j.id));
   const portals     = [...new Set(jobs.map(j => j.portal))];
 
   const filtered = jobs
@@ -502,6 +320,13 @@ export default function JobListings({
       if (sortBy === 'title')   return a.title.localeCompare(b.title);
       return 0;
     });
+
+  const allSelected = filtered.length > 0 && filtered.every(j => selectedJobs.has(j.id));
+  const selectShown = () => {
+    const next = new Set(selectedJobs);
+    filtered.forEach(j => (allSelected ? next.delete(j.id) : next.add(j.id)));
+    onSelect(next);
+  };
 
   return (
     <>
@@ -529,10 +354,10 @@ export default function JobListings({
         </div>
 
         <div className="select-all-row">
-          <button className="select-all-btn" onClick={allSelected ? onClearAll : onSelectAll}>
+          <button className="select-all-btn" onClick={selectShown}>
             {allSelected
-              ? <><CheckSquare size={15}/> Deselect All</>
-              : <><Square size={15}/> Select All ({filtered.length} shown)</>
+              ? <><CheckSquare size={15}/> Deselect shown</>
+              : <><Square size={15}/> Select all shown ({filtered.length})</>
             }
           </button>
           <span className="selected-count">
@@ -546,16 +371,15 @@ export default function JobListings({
             <JobCard key={job.id} job={job}
               checked={selectedJobs.has(job.id)}
               onToggle={onToggle}
-              onPreview={onPreviewResume}
+              onPreview={onPreview}
+              documents={documents[job.id]}
             />
           ))}
         </div>
       </div>
 
-      <ResumePreviewModal
-        job={previewJob} preview={previewData}
-        loading={previewLoading} onClose={onClosePreview}
-      />
+      {preview && <ReviewModal preview={preview} sessionId={sessionId} onApprove={onApprove}
+        onRetry={onPreview} onClose={onClosePreview}/>}
     </>
   );
 }
