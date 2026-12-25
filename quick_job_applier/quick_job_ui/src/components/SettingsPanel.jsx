@@ -71,7 +71,7 @@ export default function SettingsPanel({ value, onSaved, onClose }) {
 
           <h3 className="set-title">AI service</h3>
           <p className="set-sub">
-            Online services receive your resume text. Ollama keeps it on this Mac, and QuickJob never
+            Online services receive your resume text. Ollama keeps it on this Mac, and QuickJob Applier never
             switches to an online service while Ollama is chosen.
           </p>
           <label className="field"><span>Use</span>
@@ -108,7 +108,7 @@ export default function SettingsPanel({ value, onSaved, onClose }) {
             <input type="checkbox" checked={settings.linkedin_assist}
               onChange={e => setSettings({ ...settings, linkedin_assist: e.target.checked })}/>
             <span>Fill in LinkedIn forms for me. LinkedIn restricts automation tools and could limit your
-              account. When this is off, QuickJob only opens the job.</span>
+              account. When this is off, QuickJob Applier only opens the job.</span>
           </label>
         </div>
         <div className="modal-footer settings-footer">

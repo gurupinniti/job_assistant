@@ -45,7 +45,7 @@ export default function App() {
       <div className="layout">
         <header className="header">
           <div className="header-row">
-            <div className="logo"><Briefcase size={22} strokeWidth={2.5}/><span>Quick<span className="logo-dot">Job</span></span></div>
+            <div className="logo"><Briefcase size={22} strokeWidth={2.5}/><span>QuickJob <span className="logo-dot">Applier</span></span></div>
             <div className="field-row">
               <button className="header-action-btn" onClick={() => setPanel('tracker')}><ListChecks size={16}/> My applications</button>
               <button className="header-action-btn" disabled={!settings} onClick={() => setPanel('settings')}><Settings size={16}/> Settings</button>

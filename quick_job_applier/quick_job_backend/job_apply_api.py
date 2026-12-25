@@ -1,4 +1,4 @@
-"""QuickJob API. Listens on this Mac only.
+"""QuickJob Applier API. Listens on this Mac only.
 
 Every request needs the token created at launch, so other websites open in your
 browser can't reach it. For development without a token, set QUICKJOB_DEV=1.
@@ -56,7 +56,7 @@ async def lifespan(_app):
     engine.stop()
 
 
-app = FastAPI(title="QuickJob", version="3.0.0", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="QuickJob Applier", version="3.0.0", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
 @app.middleware("http")
@@ -66,12 +66,12 @@ async def guard(request: Request, call_next):
         return JSONResponse({"detail": "Local use only."}, 403)
     if request.url.path == "/launch":
         if not hmac.compare_digest(request.query_params.get("token", ""), TOKEN):
-            return JSONResponse({"detail": "Open QuickJob from the app."}, 403)
+            return JSONResponse({"detail": "Open QuickJob Applier from the app."}, 403)
         response = RedirectResponse("/", 303)
         response.set_cookie("quickjob", TOKEN, httponly=True, samesite="strict")
         return response
     if not DEV and not hmac.compare_digest(request.cookies.get("quickjob", ""), TOKEN):
-        return JSONResponse({"detail": "Open QuickJob from the app."}, 403)
+        return JSONResponse({"detail": "Open QuickJob Applier from the app."}, 403)
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"

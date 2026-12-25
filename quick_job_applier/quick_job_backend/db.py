@@ -172,4 +172,4 @@ def recover_interrupted():
     with _conn() as c:
         c.execute("UPDATE applications SET status='not_confirmed', message=? WHERE status IN "
                   "('queued','opening','needs_login','needs_you','ready')",
-                  ("QuickJob closed before this was confirmed. Did you submit it?",))
+                  ("QuickJob Applier closed before this was confirmed. Did you submit it?",))

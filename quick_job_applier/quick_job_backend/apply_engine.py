@@ -407,7 +407,7 @@ class ApplyEngine:
                     continue
             return False
         if state["form_seen"]:
-            self._set(app_id, "ready", "Carry on in the browser. QuickJob fills any new fields it recognises.")
+            self._set(app_id, "ready", "Carry on in the browser. QuickJob Applier fills any new fields it recognises.")
         else:
             self._set(app_id, "needs_you", "No form found yet. Open the application form on the page and it will be filled in.")
         return False

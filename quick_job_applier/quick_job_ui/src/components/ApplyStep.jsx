@@ -19,7 +19,7 @@ export default function ApplyStep({ ids, jobs, documents, apply, duplicates, pro
       <section className="card">
         <h2 className="card-title"><span className="card-num">04</span> Apply</h2>
         <p className="card-sub">
-          QuickJob opens each job in a browser and fills in what it knows. <strong>It never clicks Submit.</strong> You
+          QuickJob Applier opens each job in a browser and fills in what it knows. <strong>It never clicks Submit.</strong> You
           check the form, answer anything left, and submit it on the page.
         </p>
         <div className="details-box">

@@ -191,7 +191,7 @@ function ReviewModal({ preview, sessionId, onApprove, onRetry, onClose }) {
               {data.blocked > 0 && <p className="note-warn">{data.blocked} other suggestion{data.blocked > 1 ? 's were' : ' was'} removed for adding claims your resume doesn't make.</p>}
               {data.changes.length === 0 && <div className="study-empty">{data.bullets_found
                 ? 'No wording changes suggested for this job.'
-                : "QuickJob couldn't find bullet points it can safely edit in this PDF, so your original will be used."}</div>}
+                : "QuickJob Applier couldn't find bullet points it can safely edit in this PDF, so your original will be used."}</div>}
               {data.changes.map(c => (
                 <label key={c.id} className={`change ${accepted.has(c.id) ? 'on' : ''}`}>
                   <input type="checkbox" checked={accepted.has(c.id)} onChange={() => toggle(c.id)}/>

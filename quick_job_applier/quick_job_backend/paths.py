@@ -1,4 +1,4 @@
-"""Where QuickJob keeps its data. Nothing is written inside the project folder."""
+"""Where QuickJob Applier keeps its data. Nothing is written inside the project folder."""
 import os
 import sys
 from pathlib import Path
