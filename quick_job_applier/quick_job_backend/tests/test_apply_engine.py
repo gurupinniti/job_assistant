@@ -63,7 +63,7 @@ def world(tmp_path_factory):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    os.environ["QUICKJOB_BROWSER_ARGS"] = f"--remote-debugging-port={port}"
+    os.environ["HIRELARK_BROWSER_ARGS"] = f"--remote-debugging-port={port}"
     app_settings.set_profile({"first_name": "Priya", "last_name": "Example", "email": "priya@example.com",
                               "phone": "+65 9123 4567", "linkedin": "https://linkedin.com/in/priya"})
     cv = tmp_path_factory.mktemp("cv") / "Priya CV.pdf"

@@ -326,7 +326,7 @@ def _portal_from_via(via: str) -> str:
 
 def _search_remoteok(title: str, count: int = 10) -> list:
     try:
-        headers = {"User-Agent": "QuickJobApplier/1.0"}
+        headers = {"User-Agent": "Hirelark/3.1"}
         resp    = requests.get("https://remoteok.com/api", headers=headers, timeout=10)
         resp.raise_for_status()
         data    = resp.json()

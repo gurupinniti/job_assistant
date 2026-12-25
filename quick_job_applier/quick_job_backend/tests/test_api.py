@@ -13,7 +13,7 @@ from sample import make_resume
 @pytest.fixture
 def client():
     with TestClient(api.app, base_url="http://127.0.0.1") as c:
-        c.cookies.set("quickjob", "test-token")
+        c.cookies.set("hirelark", "test-token")
         yield c
 
 
@@ -33,7 +33,7 @@ def fake_ai(system, user, use_cache=True):
 def test_requests_without_the_app_token_are_refused():
     with TestClient(api.app, base_url="http://127.0.0.1") as c:
         assert c.get("/settings").status_code == 403
-    with TestClient(api.app, base_url="http://evil.example", cookies={"quickjob": "test-token"}) as c:
+    with TestClient(api.app, base_url="http://evil.example", cookies={"hirelark": "test-token"}) as c:
         assert c.get("/settings").status_code == 403
 
 
@@ -88,3 +88,13 @@ def test_interrupted_jobs_are_not_called_submitted():
     db.recover_interrupted()
     row = db.get_application(app_id)
     assert row["status"] == "not_confirmed" and row["submitted"] is None
+
+
+def test_saved_files_are_found_after_the_rename(tmp_path):
+    old, new = tmp_path / "QuickJob", tmp_path / "Hirelark"
+    job = {"title": "T", "company": "C", "url": "https://x.example/moved"}
+    app_id = db.upsert_application(job, "ready", resume_path=f"{old}/uploads/cv.pdf")
+    db.save_session({"id": "moved", "resume_path": f"{old}/uploads/cv.pdf"})
+    db.update_moved_paths(old, new)
+    assert db.get_application(app_id)["resume_path"] == f"{new}/uploads/cv.pdf"
+    assert db.load_session("moved")["resume_path"] == f"{new}/uploads/cv.pdf"

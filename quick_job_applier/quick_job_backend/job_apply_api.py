@@ -1,7 +1,7 @@
-"""QuickJob Applier API. Listens on this Mac only.
+"""Hirelark API. Listens on this Mac only.
 
 Every request needs the token created at launch, so other websites open in your
-browser can't reach it. For development without a token, set QUICKJOB_DEV=1.
+browser can't reach it. For development without a token, set HIRELARK_DEV=1.
 """
 import hmac
 import os
@@ -33,8 +33,8 @@ from tools import job_searcher
 from tools.job_searcher import COUNTRY_PORTALS, PORTAL_CATALOGUE
 from tools.resume_parser import ResumeParser
 
-TOKEN = os.environ.get("QUICKJOB_TOKEN") or secrets.token_urlsafe(32)
-DEV = os.environ.get("QUICKJOB_DEV") == "1"
+TOKEN = os.environ.get("HIRELARK_TOKEN") or secrets.token_urlsafe(32)
+DEV = os.environ.get("HIRELARK_DEV") == "1"
 WEB_DIR = Path(__file__).resolve().parent / "webui"
 MAX_UPLOAD = 15 * 1024 * 1024
 TRACKER_STATUSES = {"submitted", "not_confirmed", "skipped", "interview", "offer", "rejected"}
@@ -56,7 +56,7 @@ async def lifespan(_app):
     engine.stop()
 
 
-app = FastAPI(title="QuickJob Applier", version="3.0.0", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="Hirelark", version="3.0.0", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
 @app.middleware("http")
@@ -66,12 +66,12 @@ async def guard(request: Request, call_next):
         return JSONResponse({"detail": "Local use only."}, 403)
     if request.url.path == "/launch":
         if not hmac.compare_digest(request.query_params.get("token", ""), TOKEN):
-            return JSONResponse({"detail": "Open QuickJob Applier from the app."}, 403)
+            return JSONResponse({"detail": "Open Hirelark from the app."}, 403)
         response = RedirectResponse("/", 303)
-        response.set_cookie("quickjob", TOKEN, httponly=True, samesite="strict")
+        response.set_cookie("hirelark", TOKEN, httponly=True, samesite="strict")
         return response
-    if not DEV and not hmac.compare_digest(request.cookies.get("quickjob", ""), TOKEN):
-        return JSONResponse({"detail": "Open QuickJob Applier from the app."}, 403)
+    if not DEV and not hmac.compare_digest(request.cookies.get("hirelark", ""), TOKEN):
+        return JSONResponse({"detail": "Open Hirelark from the app."}, 403)
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"

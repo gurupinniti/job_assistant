@@ -102,3 +102,4 @@ htmlcov/
 *.temp
 *.bak
 *.backup
+quick_job_applier/mac/dist/

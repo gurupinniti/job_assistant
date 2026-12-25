@@ -3,7 +3,8 @@ import os
 
 import db
 
-SERVICE = "QuickJob"
+SERVICE = "Hirelark"
+OLD_SERVICE = "QuickJob"      # the app's earlier name
 SECRET_NAMES = ["GROQ_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
                 "SERPER_API_KEY", "ADZUNA_APP_ID", "ADZUNA_APP_KEY"]
 DEFAULTS = {
@@ -28,7 +29,7 @@ def get_secret(name):
         return _session_secrets[name]
     try:
         import keyring
-        value = keyring.get_password(SERVICE, name) or ""
+        value = keyring.get_password(SERVICE, name) or keyring.get_password(OLD_SERVICE, name) or ""
     except Exception:
         return ""
     _session_secrets[name] = value
@@ -43,8 +44,9 @@ def set_secret(name, value):
         import keyring
         if value:
             keyring.set_password(SERVICE, name, value)
-        elif keyring.get_password(SERVICE, name):
-            keyring.delete_password(SERVICE, name)
+        for service in (OLD_SERVICE,) if value else (SERVICE, OLD_SERVICE):
+            if keyring.get_password(service, name):
+                keyring.delete_password(service, name)
     except Exception as e:
         raise KeychainError(f"Could not save to Keychain: {e}") from e
     _session_secrets[name] = value
